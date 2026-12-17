@@ -54,7 +54,7 @@ Several fields trigger custom validation rules, instructional guidance, or dynam
   * Chinese: `(即 7/15/2026 之前)`
 
 ### Medical Consent & Liability Release
-* **Section Header & Legal Preamble:** Displays the complete legal indemnification text in English and Traditional Chinese.
+* **Section Header & Legal Preamble:** Displays the complete legal indemnification text in English and Traditional Chinese using the standardized USGA entity clause (`General Assembly of the True Jesus Church in the USA, related True Jesus Church local churches and houses of prayer, and their authorized officers, employees, volunteers, and agents (collectively, “TJC”)`) without requiring per-event host church substitution.
 * **Choices:**
   * `Yes, I consent.` / `是，本人同意。`
   * `No, I do not grant medical consent...` / `否，本人不同意。`
@@ -63,6 +63,22 @@ Several fields trigger custom validation rules, instructional guidance, or dynam
 ### Airport Mapping & Preferred Stars
 * Cross-references `Airport Mapping` tab against host church names.
 * Injects preferred airports with star emojis (`⭐ SFO`) at the top of the choice list, followed by secondary airports and a custom "Other" option.
+
+### Dynamic Regional `Local Church` (`Airport Mapping` Option C)
+* When `payload.eventDetails.region` is populated by the Sidebar or Web App Portal (`Central Region`, `East Region`, `Northwest Region`, `Southwest Region`), `addFieldToForm()` maps it to its `Airport Mapping` region code (`Central`, `East`, `NWR`, `SWR`) and collects all matching `Hosting Church` entries.
+* If regional churches are found, `Local Church` renders as a sorted `MultipleChoiceItem` (`Radio`) with `.showOtherOption(true)` enabled; otherwise it falls back to a standard `Short Answer Text` field.
+
+### Dynamic Attendance Dates Calculation (`Dates I will attend`)
+* **Behavior:** When `startDate` and `endDate` are configured during event creation, the generator normalizes both timestamps to local midnight calendar days (`startDay`..`endDay`)—ensuring evening start times and afternoon end times never omit the final day—and iterates day-by-day across the event duration (up to 30 days), creating formatted date-stamped choices (e.g., `Saturday, May 23`, `Sunday, May 24`). Bilingual forms append localized names (e.g., `Saturday, May 23 / 週六 (5月23日)`).
+* **Fallback:** When dates are not specified, defaults to the static day-of-week choices (`Sunday` through `Saturday`).
+
+### Dynamic Date/Time-Scoped Meals (`Meals Needed`)
+* **Behavior:** For events spanning 1–14 days with `startDate` and `endDate` configured, `addFieldToForm()` normalizes both dates to local midnight and generates time-aware `Breakfast`, `Lunch`, and `Dinner` checkboxes per day based on start/end hours (`<10:00`/`<15:00` on start day, `>=11:00`/`>=17:00` on end day), always appending `I do not need any meals` (with ` / 週X (M月D日) - 早餐|午餐|晚餐` for `zh-TW`).
+* **Fallback:** When dates are omitted or span > 14 days, falls back to the dictionary's default options (`Friday Dinner`–`Sunday Lunch`, `I do not need any meals`).
+
+### `Age Group` Logistics & Summary Dashboard Mapping
+* `setupLogisticsSheet()` maps both `My current age group` and `Age Group` into the `Logistics` `Age Group` column.
+* `setupSummaryDashboard()` detects when `Age Group` is used without `My current age group` and summarizes `J2`, `College`, and `Post-College and Above` counts instead of the numeric brackets (`12-14` through `51+`).
 
 ---
 
@@ -89,6 +105,12 @@ graph TD
     F --> H
     G --> H
 ```
+
+### Childcare Page Navigation Branching
+For adult workshops providing childcare accommodations (e.g., RETW):
+* **`Do you need childcare?`**:
+  * Selecting **Yes** branches to a dedicated **Childcare Information** section containing *"Please list the ages of your child(ren)"*.
+  * Selecting **No** skips the childcare details page entirely, continuing directly to the next travel or lodging section.
 
 ---
 

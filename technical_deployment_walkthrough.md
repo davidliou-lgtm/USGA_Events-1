@@ -1,10 +1,11 @@
 # Technical Deployment Walkthrough
 
 ## Core Components
+* **WebAppUI.html [V3.0.0]:** Full-page TJC-branded 2-tab Web App Portal (**Create New Event** and **Manage Active Events**) served by `doGet(e)` under `executeAs: USER_DEPLOYING`, `access: DOMAIN`. Enforces `Authorized Users` RBAC and per-coordinator event scoping without requiring access to the Master Google Sheet.
 * **TransportationSync.gs [V2.9.5]:** Dual-sheet transportation engine: Trip Sub-ID generation, family-safe vehicle chunking with time-window clustering, public driver sheet provisioning/protection, bidirectional Push/Pull sync, dispatch-text generation, and the `Driver Roster` tab. Listed in `.claspignore` as `!TransportationSync.gs`.
-* **Code.gs:** The backend logic for parsing dictionaries, injecting Google Form items, building HTML emails, handling triggers, running strict authentication checks for alias emails, managing cron lifecycle properties, and operating modular sheet builders.
-* **sidebar.html:** The frontend UI controller that manages form generation state, dynamic dropdowns, live search/filtering, category batch toggling, and animated generation progress tracking.
-* **ManageEventsSidebar.html:** The frontend UI controller for the Active Events Management tool. Displays live event status (Open/Closed/Scheduled), capacity metrics, direct navigation links, manual open/close controls, and trigger-safe event archival.
+* **Code.gs:** The backend logic for `doGet(e)` Web App serving, `Authorized Users` RBAC, Drive v3 guide shortcuts, parsing dictionaries, injecting Google Form items, building HTML emails, handling triggers, managing cron lifecycle properties, and operating modular sheet builders.
+* **sidebar.html:** The Sheet-bound admin UI controller that manages form generation state, dynamic dropdowns, live search/filtering, category batch toggling, and animated generation progress tracking.
+* **ManageEventsSidebar.html:** The Sheet-bound admin UI controller for the Active Events Management tool. Displays live event status (Open/Closed/Scheduled), capacity metrics, direct navigation links, manual open/close controls, and trigger-safe event archival.
 
 ---
 
@@ -35,7 +36,7 @@ The `generateForm` function takes the payload and programmatically creates a Goo
 Active forms register their lifecycle metadata into script properties under `FormsToMonitor`:
 * **High-Speed Asynchronous Loading (<0.5s):** The sidebar dropdown populates instantly using cached metadata. Live status (`🟢 OPEN`, `🟡 SCHEDULED`, `🔴 CLOSED`) and participant metrics (`42 / 50 Attendees`) are fetched on demand via `getEventDetails(formId)` when an event is selected, avoiding sequential network bottlenecks.
 * **Compact Property Storage [V2.9.6]:** To prevent encountering Google Apps Script's strict 9,216-byte limit per `ScriptProperties` key, `FormsToMonitor` stores only compact identifiers (`sheetId`, `pubTransId`) instead of full Google Docs URLs, cutting stored JSON size by ~65%. Navigation URLs are constructed dynamically on demand.
-* **System Log Discovery & Resurrection Prevention [V2.9.1, V2.9.6]:** Scans the Master Sheet's `System Log` audit records and automatically resolves and registers missing historical or open-date events into `FormsToMonitor`. `syncActiveEventsFromSystemLog()` explicitly ignores rows marked `"Archived"` in `System Log` and respects `ArchivedFormIds`, preventing archived events from resurrecting. Auto-sync only executes when `FormsToMonitor` is completely empty.
+* **System Log Discovery & Resurrection Prevention [V2.9.1, V2.9.6]:** Scans the Master Sheet's `System Log` audit records and automatically resolves and registers missing historical or open-date events into `FormsToMonitor`. `syncActiveEventsFromSystemLog()` explicitly ignores rows marked `"Archived"` in `System Log` and respects `ArchivedFormIds`, preventing archived events from resurrecting. Auto-sync runs when `FormsToMonitor` is empty or smaller than the number of non-archived `System Log` rows. [V2.10.4] The dropdown (`getMonitoredEvents`) lists every event that has not concluded, including events whose registration has closed; it hides only concluded events (`isEventConcluded_`).
 * **Direct Navigation Links [V2.9]:** Direct buttons open the **Live Form**, **Edit Form**, and **Responses Spreadsheet** in new tabs.
 * **Manual Open/Close Controls [V2.9]:** Coordinators can force-open or force-close a form immediately via `toggleEventAcceptingResponses`.
 * **Safe Event Archiving [V2.9, V2.9.6]:** The **Archive Event** button (`archiveMonitoredEvent`) closes the form, records the ID in `ArchivedFormIds`, stamps `"Archived"` into `System Log`, unregisters it from `FormsToMonitor`, and cleanly releases its spreadsheet submit trigger—reclaiming Apps Script trigger quota without deleting any forms, spreadsheets, or attendee rows.
@@ -43,6 +44,7 @@ Active forms register their lifecycle metadata into script properties under `For
 ### 5. Automated Archiving Cron (`masterFormLifecycleCron`)
 * An hourly time-driven cron evaluates monitored events against their scheduled start and end timestamps.
 * **Automated Closing [V2.9]:** When an event concludes and passes the post-event threshold (`now > config.end + 3 days`), the cron automatically ensures the form is closed (`form.setAcceptingResponses(false)`) and sets `config.isAutoClosed = true`.
+* **Concluded-Event Auto-Archive [V2.10.4, V2.10.5]:** An event is archivable at the end of the calendar day it concludes (in `config.timeZone`) plus `EVENT_ARCHIVE_GRACE_DAYS` (1 day), computed by `getEventArchiveThreshold_(config)` from `config.eventEnd` (the System Log `Event End Date`). If the System Log `Event End Date` is blank, `syncActiveEventsFromSystemLog` first recovers it from the form description's `Event Dates: <start> - <end>` line (`parseEventEndFromDescription_`, then writes it back to the System Log) [V2.10.6]; if that also fails it falls back to `eventStart + EVENT_END_FALLBACK_DAYS_AFTER_START` (3 days); with neither it returns `null` and the event is never auto-archived. The cron collects events where `isEventConcluded_` is true and, after the loop, calls `archiveMonitoredEventInternal_(formId, { skipClose: true })` (lock-free variant of `archiveMonitoredEvent`). `skipClose` omits `setAcceptingResponses(false)` because the form was already closed by the registration-end/event-start rules; the manual **Archive Event** button still closes it. The routine stamps `"Archived"` in `System Log`, records `ArchivedFormIds`, releases the submit trigger, and removes the event from `FormsToMonitor`. Closed registration alone never archives an event.
 * **Trigger Quota Auto-Reclamation [V2.9.6]:** To avoid exhausting the Google Apps Script project hard limit of 20 installable triggers, when an event passes `config.end + 14 days`, the lifecycle cron automatically searches project triggers and deletes the event's `masterRespondToRegistration` trigger via `ScriptApp.deleteTrigger(trig)`, setting `config.triggerReleased = true`.
 
 ### 6. Automated Logistics & Response Processing (`masterRespondToRegistration`)
@@ -78,10 +80,23 @@ When an attendee submits or edits a response:
 
 ---
 
-## 7. Delegated Web App Deployment & Administration [V2.9.1]
+## 7. Web App Portal, RBAC & Delegated Execution [V2.9.1, V3.0.0]
 
 ### Overview
-To ensure maximum security under the principle of least privilege, event coordinators should not hold "Content Manager" or "Manager" roles across the entire Shared Drive. Instead, the project is deployed as an internal Web App executing under the Master Admin identity:
+In V3.0.0, the project's Web App (`doGet(e)`) serves `WebAppUI.html` directly under the Master Admin identity (`Execute as: Me`, `Who has access: Anyone within True Jesus Church`), preserving the Hub-and-Spoke runtime while eliminating the need for coordinators to open the Master Sheet. The Sheet-bound sidebars (`Sidebar.html`, `ManageEventsSidebar.html`) remain intact for Admin use.
+
+### Access Control (`Authorized Users` Tab)
+* **Menu:** **USGA Events > Advanced Maintenance > Setup / Open Authorized Users Tab** (`setupAuthorizedUsersMenu()`).
+* **Schema:** `Email` | `Role` (`Admin` or `Coordinator`) | `Active` (`TRUE`/`FALSE`) | `Notes`. Cached for 60 seconds in `CacheService`.
+* **Scoping:**
+  * `Admin` users view and manage all active events.
+  * `Coordinator` users view and manage only events where their email matches `Coordinator` or `Send-As Mailbox` (`coordinatorEmail` / `contactEmail`).
+  * Non-listed `@tjc.org` accounts see an **Access Restricted** screen.
+
+### Host Church Guide Drive Shortcut (Optional)
+* **Menu:** **USGA Events > Advanced Maintenance > Configure Host Church Guide Shortcut** (`configureHostChurchGuideShortcut()`).
+* Stores `HOST_CHURCH_GUIDE_FILE_ID` and `HOST_CHURCH_GUIDE_NAME` in `ScriptProperties`.
+* When configured, `generateForm()` creates a live Google Drive shortcut inside each new event subfolder via Advanced Drive Service v3 (`createDriveShortcut_`) instead of duplicating the guide document.
 
 ### Configuration Settings
 1. **Apps Script Deployment Settings:**
@@ -91,11 +106,15 @@ To ensure maximum security under the principle of least privilege, event coordin
    * **Deployment ID:** `AKfycbzD07MNpPIp9YwuGhWcBEimbA-RAMk_68FJFfwUP5wBgQdK7MFIhRLhuEid9CXJMzwLAQ`
    * **Web App URL:** `https://script.google.com/macros/s/AKfycbzD07MNpPIp9YwuGhWcBEimbA-RAMk_68FJFfwUP5wBgQdK7MFIhRLhuEid9CXJMzwLAQ/exec`
 
-2. **Master Sheet Activation:**
+2. **Master Sheet Activation (for Sheet-Sidebar Delegation Fallback):**
    * In the Master Google Sheet, navigate to **USGA Events > Advanced Maintenance > Configure Delegated Web App URL**.
    * Paste the Web App deployment URL and click **OK**.
    * The script stores this URL in `ScriptProperties` under `DELEGATED_WEB_APP_URL`.
-   * Future generations from the sidebar automatically invoke the delegated endpoint. If cleared, the system seamlessly falls back to standard direct execution.
+   * Web App Portal requests (`WebAppUI.html`) execute directly under Master Admin without an extra `UrlFetchApp` hop.
+
+### Transition Steps (V2.x → V3.0.0)
+* **Admin:** Run `clasp push` (approve Drive v3 scope once), populate the `Authorized Users` tab, optionally configure `HOST_CHURCH_GUIDE_FILE_ID`, publish a new version on the existing Web App deployment, smoke-test Admin/Coordinator/unauthorized `@tjc.org` accounts, and optionally remove non-admin coordinators from Master Sheet sharing.
+* **Event Coordinators:** Bookmark the `/exec` Web App URL and open it while signed into their `@tjc.org` Chrome profile; existing active events appear automatically in **Manage Active Events**.
 
 ---
 
@@ -152,6 +171,10 @@ Located under **USGA Events > Advanced Maintenance**:
    * **Backend Function:** `enablePublicTransportationForSheetUrlMenu()`
    * **Purpose:** Opts a specific existing event response spreadsheet into the dual-sheet transportation system.
    * **Behavior:** Opens the sheet by URL, creates and links the public driver sheet, adds missing columns 18–22 to `Pickup`/`Drop-Off`, and runs the first sync. Existing columns and driver entries are preserved. Also available under **USGA Events > Transportation & Drivers**.
+7. **Standardize Medical Consent Waiver Text [V2.10.8]:**
+   * **Backend Functions:** `standardizeMedicalConsentTextMenu()`, `standardizeMedicalConsentTextInForm_()`, `standardizeMedicalConsentTextInText_()`
+   * **Purpose:** Idempotently updates Medical Consent & Liability Release Section Header text on already-generated Google Forms to the standardized USGA entity wording (`General Assembly of the True Jesus Church in the USA, related True Jesus Church local churches and houses of prayer, and their authorized officers, employees, volunteers, and agents (collectively, “TJC”)` and corresponding Traditional Chinese).
+   * **Behavior:** Accepts a specific Google Form `/edit` URL or Form ID, or—when left blank—runs `syncActiveEventsFromSystemLog()` and scans all active monitored forms in `FormsToMonitor` without modifying unrelated consent sections.
 
 ### 8.3a Transportation & Drivers Menu [V2.9.5]
 **USGA Events > Transportation & Drivers** (run from inside an event response spreadsheet): `Generate Public Driver Signup Sheet (Active Sheet)` (`generatePublicTransportationSheetMenu`), `Enable Public Transportation for Event (by Sheet URL)`, `Sync Transportation & Drivers Now` (`syncPublicTransportationMenu`), `Generate Driver Summary Roster` (`generateDriverSummaryRosterMenu`), and `Install Auto-Sync Trigger (15 Mins)` (`installTransportationTriggerMenu`).
@@ -161,7 +184,7 @@ Located under **USGA Events > Advanced Maintenance**:
 * **Apps Script Trigger Limit:** Google Workspace enforces a strict quota of **20 installable triggers per user/project**.
 * **Trigger Architecture:** Each active event uses 1 spreadsheet submit trigger (`masterRespondToRegistration`) bound to its response sheet. The system also runs 1 hourly cron trigger (`masterFormLifecycleCron`) for lifecycle automation.
 * **Automated Archival Lifecycle:**
-  1. When an event concludes and passes the 3-day post-event threshold (`now > config.end + 3 days`), `masterFormLifecycleCron` automatically closes the form.
+  1. Registration closes on its schedule (form closed), but the event stays listed in **Manage Active Events**. Once the event itself concludes (end of the `Event End Date` day + 1 day; Start + 3 days if no end date), `masterFormLifecycleCron` archives it without re-closing the form.
   2. The cron locates the destination spreadsheet ID and cleanly deletes only the `masterRespondToRegistration` trigger tied to that specific event.
   3. The event is removed from `FormsToMonitor`, reclaiming 1 trigger against the 20-trigger quota.
 * **Manual Coordinator Archival:** Event coordinators can also decommission completed events immediately via **Manage Active Events > Archive Event**, triggering `archiveMonitoredEvent()`. All spreadsheets, forms, and attendee responses remain intact.
@@ -181,6 +204,10 @@ Every event generation automatically appends a detailed audit record to the **`S
 | **H** | `Response Sheet URL`| Direct link to the created response tracking spreadsheet |
 | **I** | `Drive Folder URL` | Direct clickable link to the dedicated Google Drive event folder |
 | **J** | `Fields Included` | Semicolon-delimited list of all field names included in the form |
+| **K** | `Archive Status` | `Archived` once the event is archived (automatically after the event concludes, or manually) |
+| **L-M** | `Registration Open` / `Registration Close` | Registration window (`MM/dd/yyyy HH:mm`) |
+| **N** | `Event Start Date` | When the event begins (registration also closes at this point) |
+| **O** | `Event End Date` | [V2.10.5] When the event concludes; drives auto-archive (end of this day + 1 day) |
 
 Administrators can use the `Drive Folder URL` column for rapid operational audits, verifying subfolder access permissions, and inspecting generated assets directly in Google Drive.
 

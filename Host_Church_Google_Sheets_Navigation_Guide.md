@@ -13,7 +13,8 @@ Your event spreadsheet contains several specialized tabs. Each tab serves a dedi
 | Sheet Tab | Purpose & Workflow | Who Uses It |
 | :--- | :--- | :--- |
 | **`Room Inventory`** | **Facility & Sleeping Arrangements Planner:** Enter your building names, room names, gender designations, and max capacities. Automatically tracks assigned occupants and remaining capacity. | Host Church Lodging Coordinator |
-| **`Lodging`** | **Dedicated Church Lodging Roster:** Filtered to *only* participants staying at the host church. Contains sleep habits, lodging dates, bedding requests, and room assignment dropdowns. | Host Church Lodging Team |
+| **`Lodging`** | **Dedicated Church Lodging Roster:** Filtered to *only* participants staying at the host church. Contains sleep habits, arrival/departure dates, lodging before/after flags, bedding requests, and room assignment dropdowns. | Host Church Lodging Team |
+| **`Daily Lodging Schedule`** | **Nightly Lodging Matrix:** Formula-driven roster showing which participants are staying each night (`✓`), with nightly **Total**, **Male**, and **Female** bed counts at the top. | Host Church Lodging & Hospitality Teams |
 | **`Check-In`** | **Printable Welcome Desk Roster:** Print-ready check-in sheet with `Checked In` and `Welcome Gift` checkboxes, consolidated `Arrival Date & Mode`, live `Lodging / Room Assignment` lookup, and `Group / Team`. | Welcome Table & Hospitality Team |
 | **`Change Log`** | **Registration Update & Cancellation Audit Trail:** Tracks when a participant changes their lodging or transit plans (especially if they cancel church lodging after a room was already prepared), with a `Reviewed?` checkbox. | Host Church Coordinators |
 | **`Logistics`** | **General On-Site Roster & Grouping:** Master list of all attendees with dietary restrictions, special needs, emergency contacts, and discussion `Group/Team` assignments. | General Coordinator, Food / Kitchen Team, Program Leads |
@@ -87,7 +88,14 @@ The **`Lodging`** tab is dedicated exclusively to rooming management.
    * Their row is marked `CANCELLED` with a red strikethrough (`#f4cccc`).
    * If a room was already assigned to them, the script **automatically clears `Room Assignment` and `Bed / Spot`** to free the bed, writes `[Cancelled Church Lodging on MM/DD — Previously assigned to: Room X]` into **`Lodging Notes`**, and logs an alert in the **`Change Log`** tab so your hospitality team knows to remove any prepared bedding or welcome label.
    * **Coordinator Override:** If a participant contacts the local church directly to cancel their church lodging (without editing their form), you can simply change their `Status` dropdown on `Lodging` to `CANCELLED` and clear their `Room Assignment`. Both `Room Inventory` and `Summary Dashboard` update immediately!
-4. **Update Highlighting:** If a participant changes their arrival dates or sleep preferences, their status highlights in soft yellow as `UPDATED` and an entry is added to `Change Log`.
+4. **Update Highlighting:** If a participant changes their arrival/departure dates or sleep preferences, their status highlights in soft yellow as `UPDATED` and an entry is added to `Change Log`.
+5. **Travel Dates Included:** When the form collects `Arrival Date` and `Departure Date`, those columns appear directly on `Lodging` alongside `Lodging Before`, `Lodging After`, and `Exact Lodging Dates` for easy filtering.
+
+### Nightly Roster Matrix: `Daily Lodging Schedule`
+If your form collects `Arrival Date` and `Departure Date`, the **`Daily Lodging Schedule`** tab automatically builds a live nightly matrix:
+* **Rows:** Active lodging participants sorted by `Arrival Date`, then `Name` (showing `Gender`, `Room Assignment`, `Lodging Before`, `Lodging After`, `Arrival Date`, and `Departure Date`).
+* **Columns:** One column per date from earliest arrival to latest departure, marking **`✓`** for every night a participant is staying (`Arrival Date ≤ Night < Departure Date`).
+* **Top Summary Rows:** Automatically displays **Total Beds Needed**, **Males**, and **Females** for each night. *(For older event sheets without a `Lodging` tab, it reads directly from `Form Responses 1`.)*
 
 ### How to Assign Rooms on `Lodging`:
 At the right side of the sheet are the **Yellow Header manual columns**:
@@ -198,6 +206,10 @@ The **`Summary Dashboard`** tab gives pastors, lead coordinators, and head chefs
   * Total occupants assigned to rooms.
   * Total remaining room capacity across the entire church.
   * Requests for lodging before or after the official event dates.
+  * Sleeping bag/pillow needs (**Bringing Own** vs. **Borrowing from Host Church**).
+* **Per-Day Breakdown Panels (Columns F+):**
+  * **Pre-Event Lodging by Arrival Date** & **Post-Event Lodging by Departure Date**: Daily `Males`, `Females`, `Arriving`/`Departing`, and cumulative nightly beds needed.
+  * **Daily Arrival Volume** & **Daily Departure Volume**: Total people arriving/departing each day alongside `Need Pickup` and `Need Drop-Off` counts.
 * **Dining & Dietary Requirements:** Total participants reporting food or medical allergies.
 * **Demographics & Sleep Habits:** Gender breakdown, age group counts, and a matrix of sleep habits (light sleepers, snorers, early risers, late sleepers) to assist with rooming decisions.
 

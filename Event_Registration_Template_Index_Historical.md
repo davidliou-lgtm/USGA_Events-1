@@ -1,7 +1,14 @@
 # Event Registration Template Index (Historical & Active)
 
 ## Overview
-This document serves as the authoritative historical and operational index for all **17 standardized event templates** built into the USGA Event Registration Form Generator. It details each template's primary purpose, target audience, minor inclusion policy, exact field counts, and the complete enumerated sequence of fields configured in the Master Templates database (`setupTemplates` in `Code.gs`).
+This document serves as the authoritative historical and operational index for all **20 standardized event templates** built into the USGA Event Registration Form Generator. It details each template's primary purpose, target audience, minor inclusion policy, exact field counts, and the complete enumerated sequence of fields configured in the Master Templates database (`setupTemplates` in `Code.gs`).
+
+> [!NOTE]
+> **Version 2.10.3–3.0.5 Updates (November–December 2026):**
+> - The legacy `Birth year` field has been fully deprecated and removed from all event templates (including OATS, PMVP, NATS, and SSC).
+> - The validated `Age` field (1–99 integer) has been standardized and added across all templates involving minors (`SMC`, `MMP`, `MVP Workshop`, `NYTS`, `SSC`, `YASC`, `CYSC`).
+> - For 18+ adult events (`OATS`, `NATS`, `PMVP`), `Birth year` was removed without requiring age collection.
+> - Added templates #18 (`Religious Education Teachers Workshop (RETW)`), #19 (`Youth Visitation`), and #20 (`Regional Youth Fellowship`).
 
 ---
 
@@ -14,7 +21,7 @@ This document serves as the authoritative historical and operational index for a
 | 3 | **Online National Adult Theological Seminar (OATS)** | Adult members (General) | No | None (Virtual) | **15** |
 | 4 | **National Marriage Coordinators' Workshop (NMCW)** | Marriage counseling teams & coordinators | No | Flight + Train/Bus | **36** |
 | 5 | **Sacred Music Camp (SMC)** | Youth musicians & choir students | **Yes** | Local / Self | **19** |
-| 6 | **Southwest Region Music Ministry Program (MMP)** | SWR youth music students | **Yes** | Flight (Arrival/Departure) | **21** |
+| 6 | **Music Ministry Program (MMP)** *(formerly SWR MMP)* | Regional/national youth music students | **Yes** | Flight (Arrival/Departure) | **21** |
 | 7 | **Ministry Volunteer Program (MVP) Workshop** | Youth & young adult ministry volunteers | **Yes** | Flight + Train/Bus | **39** |
 | 8 | **National Youth Theological Seminar (NYTS) - All Years** | High school & college theological students | **Yes** | Flight + Train/Bus | **41** |
 | 9 | **Pioneer Volunteer Ministry Program (PMVP)** | Pioneer servitude volunteers | No | Flight + Train/Bus | **39** |
@@ -26,6 +33,9 @@ This document serves as the authoritative historical and operational index for a
 | 15 | **Student Spiritual Convocation (SSC)** | Elementary, Junior High & High School youth | **Yes** | Flight + Train/Bus | **48** |
 | 16 | **Young Adult Spiritual Convocation (YASC)** | Working young adults & post-college members | **Yes** | Flight + Train/Bus | **42** |
 | 17 | **College Youth Spiritual Convocation (CYSC)** | College & university students | **Yes** | Flight + Train/Bus | **40** |
+| 18 | **Religious Education Teachers Workshop (RETW)** | Regional religious education teachers & educators | No | Flight + Train/Bus | **44** |
+| 19 | **Youth Visitation** | Regional youth and young adults (18+) | No | Carpool / Self | **19** |
+| 20 | **Regional Youth Fellowship** | Regional youth (`J2`, `College`, `Post-College and Above`) | No *(optional via standard toggle)* | Flight + Train/Bus + Local Shuttle | **45** |
 
 ---
 
@@ -688,3 +698,129 @@ This document serves as the authoritative historical and operational index for a
 38. `I need lodging after the event`
 39. `Dress Code Agreement`
 40. `Name of Parent/Guardian (if Participant is under 18)`
+
+---
+
+### 18. Religious Education Teachers Workshop (RETW) (44 fields)
+* **Audience:** Regional religious education teachers and educators across all regions.
+* **Workflows:** Teaching assignment inventory, dynamic attendance dates, childcare branching (`Do you need childcare?`), full Flight + Train/Bus travel logistics, and standard legal waivers.
+1. `First Name`
+2. `Last Name`
+3. `Email`
+4. `Phone`
+5. `Gender`
+6. `Local Church`
+7. `Emergency Contact Person`
+8. `Emergency Contact Relationship`
+9. `Emergency Contact Phone`
+10. `Which class(es) do you currently teach?`
+11. `Dates I will attend`
+12. `Participant can help with the following`
+13. `Do you need childcare?`
+14. `Please list the ages of your child(ren)`
+15. `Arrival Details`
+16. `Arrival Date`
+17. `Arrival Time`
+18. `Departing City/Airport`
+19. `Arrival City/Airport`
+20. `Arrival Airline`
+21. `Arrival Flight Number`
+22. `Arrival Train/Bus Station`
+23. `Arrival Carrier`
+24. `Arrival Train/Bus Number`
+25. `Departure Details`
+26. `Departure Date`
+27. `Departure Time`
+28. `Departure City/Airport`
+29. `Destination City/Airport`
+30. `Departure Airline`
+31. `Departure Flight Number`
+32. `Departure Train/Bus Station`
+33. `Departure Carrier`
+34. `Departure Train/Bus Number`
+35. `I will be staying at the hosting church.`
+36. `Specify exact dates of arrival/departure for lodging`
+37. `I need lodging before the event`
+38. `I need lodging after the event`
+39. `Sleeping Bag/Pillow`
+40. `Food/Medicine Restrictions`
+41. `Other Special Needs/Accommodations (e.g., mobility assistance)`
+42. `General Media Release Consent`
+43. `Medical Consent and Liability Release Consent`
+44. `Signature by Participant/Authorized Signatory`
+
+---
+
+### 19. Youth Visitation (19 fields)
+* **Audience:** Regional youth and young adults (18+) participating in inter-church visitations.
+* **Workflows:** Regional 18+ workflow with dynamic regional `Local Church` Radio list from `Airport Mapping` (+ `Other:`), carpool/driver planning, and standard legal waivers.
+1. `First Name`
+2. `Last Name`
+3. `Email`
+4. `Phone`
+5. `Gender`
+6. `Local Church`
+7. `Emergency Contact Person`
+8. `Emergency Contact Relationship`
+9. `Emergency Contact Phone`
+10. `Will you need a ride to the event?`
+11. `Will you need a ride back from the event?`
+12. `When is the EARLIEST you can depart for the event?`
+13. `Are you able and willing to help as a driver?`
+14. `Return Trip Availability`
+15. `Food/Medicine Restrictions`
+16. `Additional Comments`
+17. `General Media Release Consent`
+18. `Medical Consent and Liability Release Consent`
+19. `Signature by Participant/Authorized Signatory`
+
+---
+
+### 20. Regional Youth Fellowship (45 fields)
+* **Audience:** Regional youth (`J2`, `College`, `Post-College and Above`) participating in regional fellowship gatherings.
+* **Workflows:** Regional `Local Church` Radio list from `Airport Mapping`, midnight-normalized `Dates I will attend` and time-aware `Meals Needed`, full Flight + Train/Bus travel branching, local venue shuttle, host church lodging & bedding (`Sleeping Bag/Pillow`), and standard legal waivers (`includesMinors` defaults to `No` with standard toggle available).
+1. `First Name`
+2. `Last Name`
+3. `Email`
+4. `Phone`
+5. `Gender`
+6. `Age Group`
+7. `Local Church`
+8. `Emergency Contact Person`
+9. `Emergency Contact Relationship`
+10. `Emergency Contact Phone`
+11. `Voice part(s)`
+12. `Dates I will attend`
+13. `Meals Needed`
+14. `Arrival Details`
+15. `Arrival Date`
+16. `Arrival Time`
+17. `Departing City/Airport`
+18. `Arrival City/Airport`
+19. `Arrival Airline`
+20. `Arrival Flight Number`
+21. `Arrival Train/Bus Station`
+22. `Arrival Carrier`
+23. `Arrival Train/Bus Number`
+24. `Departure Details`
+25. `Departure Date`
+26. `Departure Time`
+27. `Departure City/Airport`
+28. `Destination City/Airport`
+29. `Departure Airline`
+30. `Departure Flight Number`
+31. `Departure Train/Bus Station`
+32. `Departure Carrier`
+33. `Departure Train/Bus Number`
+34. `Will you need local transportation to off-site fellowship venue(s)?`
+35. `I will be staying at the hosting church.`
+36. `I need lodging before the event`
+37. `I need lodging after the event`
+38. `Sleeping Bag/Pillow`
+39. `Sleep Preferences & Habits (select all that apply)`
+40. `Food/Medicine Restrictions`
+41. `Other Special Needs/Accommodations (e.g., mobility assistance)`
+42. `General Media Release Consent`
+43. `Medical Consent and Liability Release Consent`
+44. `Signature by Participant/Authorized Signatory`
+45. `Additional Comments`

@@ -1,7 +1,7 @@
 # Event Templates Index
 
 ## Overview
-The USGA Event Registration Form Generator provides **17 pre-configured event templates** designed to standardize registration flows across diverse youth, adult, servitude, and national events. This index catalogs each template's primary purpose, target audience, typical duration, and operational characteristics.
+The USGA Event Registration Form Generator provides **20 pre-configured event templates** designed to standardize registration flows across diverse youth, adult, servitude, and national events. This index catalogs each template's primary purpose, target audience, typical duration, and operational characteristics.
 
 ---
 
@@ -44,7 +44,7 @@ The USGA Event Registration Form Generator provides **17 pre-configured event te
 * **Target Audience:** Adult church members and fellowship leaders.
 * **Duration:** 5–7 days.
 * **Key Features:**
-  * Birth year tracking and NATS completed years (`0`, `1`, `2`, `3`, `4+`).
+  * NATS completed years tracking (`0`, `1`, `2`, `3`, `4+`) (legacy birth year removed).
   * Church lodging confirmation and travel logistics.
 
 ### 6. Online National Adult Theological Seminar (OATS)
@@ -77,11 +77,12 @@ The USGA Event Registration Form Generator provides **17 pre-configured event te
   * Musical aptitude tracking: voice parts, instrument brought, music background.
   * Dress code agreement.
 
-### 10. Southwest Region Music Ministry Program (MMP)
-* **Target Audience:** Regional youth music students.
+### 10. Music Ministry Program (MMP)
+* **Target Audience:** Regional or national youth music students.
 * **Duration:** 3–5 days.
 * **Key Features:**
-  * Regional musical servitude program.
+  * Regional/national musical servitude program (optional Region selector in sidebar; Season is not included).
+  * `Local Church` field (dynamically filtered by region when a Region is selected, or Short Answer Text when left blank).
   * Inbound and outbound flight tracking.
 
 ### 11. Ministry Volunteer Program (MVP) Workshop
@@ -95,7 +96,7 @@ The USGA Event Registration Form Generator provides **17 pre-configured event te
 * **Target Audience:** Pioneer evangelism and outreach workers.
 * **Duration:** 5–7 days.
 * **Key Features:**
-  * Adult servitude profile with birth year and ministry skills.
+  * Adult servitude profile with ministry skills (legacy birth year removed).
   * Host church lodging and travel logistics.
 
 ### 13. National Youth Servitude Training (NYST)
@@ -133,3 +134,34 @@ The USGA Event Registration Form Generator provides **17 pre-configured event te
 * **Key Features:**
   * Virtual registration.
   * Zoom familiarity tracking and training requests.
+
+### 18. Religious Education Teachers Workshop (RETW)
+* **Target Audience:** Religious education teachers and educators across all regions (East, Central, Southwest, Northwest).
+* **Duration:** 2 days (Weekend).
+* **Key Features:**
+  * Regional adult workshop workflow (all minor-specific questions excluded).
+  * Teaching assignment inventory (`Which class(es) do you currently teach?`).
+  * Attendance date selection (`Dates I will attend`).
+  * Volunteer servitude consolidation (`Participant can help with the following`, including Pianist and Interpreter).
+  * Childcare inquiry with dynamic branching (`Do you need childcare?` -> `Please list the ages of your child(ren)`).
+  * Complete arrival/departure flight & transit logistics suite.
+  * Standard hosting church lodging and accommodations suite.
+  * Full legal consent, medical release, and electronic signature.
+
+### 19. Youth Visitation
+* **Target Audience:** Regional youth and young adults (18+) participating in inter-church visitations.
+* **Duration:** 2–3 days (Weekend).
+* **Key Features:**
+  * Regional 18+ workflow (excluded from minor safeguarding; Region selector enabled).
+  * Dynamic regional `Local Church` Radio list populated from `Airport Mapping` (+ `Other:` option).
+  * Merged registration and carpool/driver planning fields (outbound/return ride needs, optional earliest departure window, driver 25+ availability, and return trip availability).
+  * Standard USGA contact/safety fields, dietary/allergy tracking, additional comments, and full `CONSENT AND WAIVERS` release suite.
+
+### 20. Regional Youth Fellowship
+* **Target Audience:** Regional youth and young adults (`J2`, `College`, `Post-College and Above`) participating in regional fellowship events.
+* **Duration:** 2–3 days (Weekend).
+* **Key Features:**
+  * Regional event routing (Region and Season selectors enabled in Sidebar and Web App Portal; `includesMinors` defaults to `No` while leaving standard minor toggle available).
+  * Dynamic regional `Local Church` Radio list populated from `Airport Mapping` (+ `Other:` write-in).
+  * Youth `Age Group` (`J2`, `College`, `Post-College and Above`, `Other`), `Voice part(s)`, and dynamic date/time-scoped `Dates I will attend` and `Meals Needed` checkboxes.
+  * Full Flight and Train/Bus arrival/departure branching, local off-site venue transportation question, host church lodging + `Sleeping Bag/Pillow` + sleep/dietary/special-needs fields, standard `CONSENT AND WAIVERS`, and `Additional Comments`.

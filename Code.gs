@@ -8,6 +8,7 @@ function onOpen() {
       .addItem('Open Form Generator (Sidebar)', 'showSidebar')
       .addItem('Open Form Generator (Wide Window)', 'showDialog')
       .addItem('Manage Active Events', 'showManageEventsSidebar')
+      .addItem('Refresh Event Dashboard', 'refreshMasterEventDashboardMenu')
       .addSeparator()
       .addItem('Setup Initial Configuration (Run Once)', 'runSetup')
       .addSeparator()
@@ -32,9 +33,16 @@ function onOpen() {
           .addItem('Setup / Sync Printable Check-In & Change Log Tabs', 'syncCheckInAndChangeLogMenu')
           .addItem('Import Host Church Rooms into Event Sheet', 'importHostChurchRoomsMenu')
           .addItem('Sync Logistics "Staying at Church" Column', 'syncLogisticsStayingAtChurchMenu')
+          .addItem('Standardize Medical Consent Waiver Text', 'standardizeMedicalConsentTextMenu')
+          .addItem('Restore Active Event Submit Triggers', 'restoreActiveEventTriggersMenu')
           .addItem('Clean Up Dead Triggers', 'cleanupDeadTriggers')
           .addItem('Delete ALL Triggers (Reset)', 'deleteAllTriggers')
           .addSeparator()
+          .addItem('Install Dashboard Auto-Refresh (Every 6 Hours)', 'installDashboardTriggerMenu')
+          .addItem('Rebuild Dashboard (Clear Archive Cache)', 'resetDashboardArchiveCacheMenu')
+          .addSeparator()
+          .addItem('Setup / Open Authorized Users Tab', 'setupAuthorizedUsersMenu')
+          .addItem('Configure Host Church Guide Shortcut', 'configureHostChurchGuideShortcut')
           .addItem('Configure Delegated Web App URL', 'configureDelegatedWebApp'))
       .addToUi();
 }
@@ -61,8 +69,499 @@ function showManageEventsSidebar() {
   SpreadsheetApp.getUi().showSidebar(html);
 }
 
+// =======================================================================
+// V3.0.0 WEB APP PORTAL, ACCESS CONTROL (RBAC) & DRIVE V3 HELPERS
+// =======================================================================
+
+const DEFAULT_MASTER_SPREADSHEET_ID_ = "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
+const DEFAULT_TJC_LOGO_URL_ = "https://drive.google.com/thumbnail?id=1T-yPu0zyc3OVRVBAjGh5jZVyfLe2ZcXJ&sz=w500";
+const DEFAULT_HOST_CHURCH_GUIDE_NAME_ = "Host Church & Coordinator Guide (USGA Events)";
+
+/**
+ * Returns the active spreadsheet when bound/open in Sheets, or opens the
+ * Master Spreadsheet by ID when running headless (Web App / triggers).
+ */
+function getMasterSpreadsheet_() {
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  const props = PropertiesService.getScriptProperties();
+  const masterId = props.getProperty('MASTER_SPREADSHEET_ID') || DEFAULT_MASTER_SPREADSHEET_ID_;
+  return SpreadsheetApp.openById(masterId);
+}
+
+/**
+ * Retries transient Google API / rate-limit errors with exponential backoff.
+ */
+function withRetry_(label, fn, maxAttempts) {
+  const attempts = maxAttempts || 4;
+  const delaysMs = [1500, 3000, 6000, 10000];
+  let lastErr = null;
+
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return fn();
+    } catch (err) {
+      lastErr = err;
+      const msg = (err && err.message ? err.message : String(err)).toLowerCase();
+      const isTransient =
+        msg.includes("rate limit") ||
+        msg.includes("quota") ||
+        msg.includes("429") ||
+        msg.includes("500") ||
+        msg.includes("503") ||
+        msg.includes("timed out");
+      if (!isTransient || i === attempts - 1) {
+        throw new Error(`[${label}] ${err && err.message ? err.message : String(err)}`);
+      }
+      Utilities.sleep(delaysMs[Math.min(i, delaysMs.length - 1)]);
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Extracts a Google Drive File or Folder ID from a URL or raw ID string.
+ */
+function extractDriveFileId_(input) {
+  if (!input) return "";
+  const str = String(input).trim();
+  const dMatch = str.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (dMatch && dMatch[1]) return dMatch[1];
+  const folderMatch = str.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  if (folderMatch && folderMatch[1]) return folderMatch[1];
+  const idMatch = str.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idMatch && idMatch[1]) return idMatch[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(str)) return str;
+  return "";
+}
+
+/**
+ * Creates a Google Drive Shortcut inside parentFolderId pointing to targetId.
+ * Uses Advanced Drive Service v3 with supportsAllDrives: true.
+ */
+function createDriveShortcut_(shortcutName, targetId, parentFolderId) {
+  return withRetry_("Create Drive Shortcut", function() {
+    return Drive.Files.create(
+      {
+        name: shortcutName,
+        mimeType: "application/vnd.google-apps.shortcut",
+        shortcutDetails: {
+          targetId: targetId
+        },
+        parents: [parentFolderId]
+      },
+      null,
+      {
+        supportsAllDrives: true,
+        fields: "id,name,webViewLink"
+      }
+    );
+  });
+}
+
+/**
+ * Non-destructively creates or formats the "Authorized Users" tab on the Master Sheet.
+ * Columns: Email | Role | Active | Notes
+ */
+function setupAuthorizedUsersSheet(ss) {
+  const targetSs = ss || getMasterSpreadsheet_();
+  let sheet = targetSs.getSheetByName("Authorized Users");
+  const isNew = !sheet;
+  if (!sheet) {
+    sheet = targetSs.insertSheet("Authorized Users");
+  }
+
+  const headers = ["Email", "Role", "Active", "Notes"];
+  if (isNew || sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    const effectiveEmail = (Session.getEffectiveUser().getEmail() || "us.events@tjc.org").toLowerCase().trim();
+    sheet.getRange(2, 1, 1, headers.length).setValues([
+      [effectiveEmail, "Admin", true, "Master Admin (auto-seeded)"]
+    ]);
+  } else {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  }
+
+  sheet.getRange(1, 1, 1, headers.length)
+    .setFontWeight("bold")
+    .setBackground("#23356f")
+    .setFontColor("#ffffff");
+  sheet.setFrozenRows(1);
+  sheet.setColumnWidth(1, 260);
+  sheet.setColumnWidth(2, 140);
+  sheet.setColumnWidth(3, 90);
+  sheet.setColumnWidth(4, 340);
+
+  const roleRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(["Admin", "Coordinator"], true)
+    .setAllowInvalid(false)
+    .build();
+  const activeRule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(["TRUE", "FALSE"], true)
+    .setAllowInvalid(true)
+    .build();
+  sheet.getRange("B2:B500").setDataValidation(roleRule);
+  sheet.getRange("C2:C500").setDataValidation(activeRule);
+
+  try {
+    CacheService.getScriptCache().remove("USGA_AUTHORIZED_USERS_V1");
+  } catch (e) {}
+  return sheet;
+}
+
+/**
+ * Menu handler to create/open the "Authorized Users" tab on the Master Sheet.
+ */
+function setupAuthorizedUsersMenu() {
+  const ss = getMasterSpreadsheet_();
+  const sheet = setupAuthorizedUsersSheet(ss);
+  ss.setActiveSheet(sheet);
+  SpreadsheetApp.getUi().alert(
+    "Authorized Users Tab Ready",
+    "Add @tjc.org emails with Role = 'Admin' (all events) or 'Coordinator' (own events only) and Active = TRUE.",
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+/**
+ * Menu handler to configure the Host Church / Coordinator Guide shortcut target in ScriptProperties.
+ */
+function configureHostChurchGuideShortcut() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties();
+  const currentId = props.getProperty("HOST_CHURCH_GUIDE_FILE_ID") || "";
+  const currentName = props.getProperty("HOST_CHURCH_GUIDE_NAME") || DEFAULT_HOST_CHURCH_GUIDE_NAME_;
+
+  const urlPrompt = ui.prompt(
+    "Configure Host Church Guide Shortcut",
+    "Paste the Google Drive/Docs URL or File ID for the Host Church / Coordinator Guide (must be shared as 'Anyone with the link can view').\n\n" +
+    "Current File ID: " + (currentId || "(Not configured)") + "\n\n" +
+    "Leave blank to disable automatic guide shortcuts:",
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (urlPrompt.getSelectedButton() !== ui.Button.OK) return;
+
+  const raw = urlPrompt.getResponseText().trim();
+  if (!raw) {
+    props.deleteProperty("HOST_CHURCH_GUIDE_FILE_ID");
+    props.deleteProperty("HOST_CHURCH_GUIDE_NAME");
+    ui.alert("Cleared", "Host Church Guide shortcut has been disabled.", ui.ButtonSet.OK);
+    return;
+  }
+
+  const fileId = extractDriveFileId_(raw);
+  if (!fileId) {
+    ui.alert("Invalid URL or File ID", "Could not extract a valid Google Drive File ID from your input.", ui.ButtonSet.OK);
+    return;
+  }
+
+  const namePrompt = ui.prompt(
+    "Shortcut Display Name",
+    "Enter the shortcut name to create inside each event subfolder:\n(Default: " + currentName + ")",
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (namePrompt.getSelectedButton() !== ui.Button.OK) return;
+  const customName = namePrompt.getResponseText().trim() || currentName;
+
+  props.setProperty("HOST_CHURCH_GUIDE_FILE_ID", fileId);
+  props.setProperty("HOST_CHURCH_GUIDE_NAME", customName);
+  ui.alert(
+    "Configured",
+    "New event subfolders will automatically receive a shortcut named:\n\"" + customName + "\"\npointing to File ID: " + fileId,
+    ui.ButtonSet.OK
+  );
+}
+
+/**
+ * Reads the "Authorized Users" tab into a lowercase-email map, cached for 60s.
+ */
+function getAuthorizedUsersMap_() {
+  const cache = CacheService.getScriptCache();
+  try {
+    const cached = cache.get("USGA_AUTHORIZED_USERS_V1");
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+
+  const map = {};
+  try {
+    const ss = getMasterSpreadsheet_();
+    const sheet = ss ? ss.getSheetByName("Authorized Users") : null;
+    if (sheet && sheet.getLastRow() > 1) {
+      const data = sheet.getDataRange().getValues();
+      const headers = data[0].map(function(h) { return String(h || "").trim().toLowerCase(); });
+      const emailIdx = headers.indexOf("email") !== -1 ? headers.indexOf("email") : 0;
+      const roleIdx = headers.indexOf("role") !== -1 ? headers.indexOf("role") : 1;
+      const activeIdx = headers.indexOf("active") !== -1 ? headers.indexOf("active") : 2;
+
+      for (let i = 1; i < data.length; i++) {
+        const email = String(data[i][emailIdx] || "").toLowerCase().trim();
+        if (!email) continue;
+        const rawRole = String(data[i][roleIdx] || "Coordinator").toLowerCase().trim();
+        const role = (rawRole === "admin") ? "admin" : "coordinator";
+        const activeVal = data[i][activeIdx];
+        const isActive = (activeVal === true) || (String(activeVal).toUpperCase().trim() === "TRUE") || (String(activeVal).toLowerCase().trim() === "yes");
+        if (isActive) {
+          map[email] = { role: role };
+        }
+      }
+    }
+  } catch (e) {
+    Logger.log("getAuthorizedUsersMap_ error: " + e.message);
+  }
+
+  try {
+    cache.put("USGA_AUTHORIZED_USERS_V1", JSON.stringify(map), 60);
+  } catch (e) {}
+  return map;
+}
+
+/**
+ * Resolves the caller's authorization and role ('admin' | 'coordinator' | 'none').
+ * Sheet-bound calls and the effective Master Admin resolve as 'admin'.
+ * Headless calls with a blank activeEmail fail closed ('none') as a defense-in-depth guard.
+ */
+function getCallerAccessContext_() {
+  const activeEmail = (Session.getActiveUser().getEmail() || "").toLowerCase().trim();
+  const effectiveEmail = (Session.getEffectiveUser().getEmail() || "").toLowerCase().trim();
+
+  if (SpreadsheetApp.getActiveSpreadsheet() !== null) {
+    return { authorized: true, role: "admin", email: activeEmail || effectiveEmail };
+  }
+  if (!activeEmail) {
+    return { authorized: false, role: "none", email: "" };
+  }
+  if (effectiveEmail && activeEmail === effectiveEmail) {
+    return { authorized: true, role: "admin", email: activeEmail };
+  }
+
+  const usersMap = getAuthorizedUsersMap_();
+  if (usersMap[activeEmail]) {
+    return { authorized: true, role: usersMap[activeEmail].role, email: activeEmail };
+  }
+
+  return { authorized: false, role: "none", email: activeEmail };
+}
+
+/**
+ * Ensures the caller is authorized; throws a clear error otherwise.
+ */
+function assertCallerAuthorized_() {
+  const ctx = getCallerAccessContext_();
+  if (!ctx.authorized) {
+    throw new Error(
+      "Access Restricted: Your account (" + (ctx.email || "unknown") + ") is not listed as an active user in the Master Sheet 'Authorized Users' tab. Please contact us.events@tjc.org."
+    );
+  }
+  return ctx;
+}
+
+/**
+ * Checks whether the caller may access/manage a specific event.
+ * Admins can access all events; Coordinators can access events where their email
+ * matches coordinatorEmail or contactEmail (Send-As Mailbox).
+ */
+function canCallerAccessEvent_(ctx, formId, config, masterSs) {
+  if (!ctx || !ctx.authorized) return false;
+  if (ctx.role === "admin") return true;
+  if (!ctx.email) return false;
+
+  const callerEmail = ctx.email.toLowerCase().trim();
+  const cfg = config || {};
+  const coordEmail = String(cfg.coordinatorEmail || "").toLowerCase().trim();
+  const contactEmail = String(cfg.contactEmail || "").toLowerCase().trim();
+
+  if (coordEmail && coordEmail === callerEmail) return true;
+  if (contactEmail && contactEmail === callerEmail) return true;
+
+  // Fallback for legacy events whose coordinatorEmail isn't cached in FormsToMonitor yet
+  if (!coordEmail && formId) {
+    try {
+      const ss = masterSs || getMasterSpreadsheet_();
+      const logSheet = ss ? ss.getSheetByName("System Log") : null;
+      if (logSheet && logSheet.getLastRow() > 1) {
+        const data = logSheet.getDataRange().getValues();
+        const headers = data[0];
+        const formUrlIdx = headers.indexOf("Form URL");
+        const coordIdx = headers.indexOf("Coordinator");
+        const sendAsIdx = headers.indexOf("Send-As Mailbox");
+        const respUrlIdx = headers.indexOf("Response Sheet URL");
+        const sId = cfg.sheetId ? String(cfg.sheetId) : "";
+
+        for (let r = 1; r < data.length; r++) {
+          const rowFormUrl = formUrlIdx !== -1 ? String(data[r][formUrlIdx] || "") : "";
+          const rowRespUrl = respUrlIdx !== -1 ? String(data[r][respUrlIdx] || "") : "";
+          const matchesForm = (rowFormUrl && rowFormUrl.indexOf(formId) !== -1) || (sId && rowRespUrl && rowRespUrl.indexOf(sId) !== -1);
+          if (matchesForm) {
+            const logCoord = coordIdx !== -1 ? String(data[r][coordIdx] || "").toLowerCase().trim() : "";
+            const logSendAs = sendAsIdx !== -1 ? String(data[r][sendAsIdx] || "").toLowerCase().trim() : "";
+            if (logCoord === callerEmail || logSendAs === callerEmail) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      Logger.log("canCallerAccessEvent_ System Log fallback error: " + e.message);
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Throws if the caller is not authorized to view or modify the specified event.
+ */
+function assertCallerCanAccessEvent_(formId) {
+  const ctx = assertCallerAuthorized_();
+  if (ctx.role === "admin") return ctx;
+  const props = PropertiesService.getScriptProperties();
+  const formsToMonitor = JSON.parse(props.getProperty("FormsToMonitor") || "{}");
+  const config = formsToMonitor[formId] || {};
+  if (!canCallerAccessEvent_(ctx, formId, config)) {
+    throw new Error("Access Denied: You do not have permission to manage this event (" + (config.title || formId) + ").");
+  }
+  return ctx;
+}
+
+/**
+ * Returns Web App initialization context for WebAppUI.html.
+ */
+function getWebAppContext() {
+  const ctx = getCallerAccessContext_();
+  const props = PropertiesService.getScriptProperties();
+  const guideId = props.getProperty("HOST_CHURCH_GUIDE_FILE_ID") || "";
+  const guideName = props.getProperty("HOST_CHURCH_GUIDE_NAME") || DEFAULT_HOST_CHURCH_GUIDE_NAME_;
+  return {
+    authorized: ctx.authorized,
+    role: ctx.role,
+    email: ctx.email,
+    defaultLogoUrl: DEFAULT_TJC_LOGO_URL_,
+    guideConfigured: !!guideId,
+    guideName: guideName,
+    guideUrl: guideId ? ("https://drive.google.com/file/d/" + guideId + "/view") : ""
+  };
+}
+
+/**
+ * Formats a date value into human-readable MM/dd/yyyy HH:mm or MM/dd/yyyy for System Log.
+ */
+function formatLogDate(dtVal) {
+  if (!dtVal) return "";
+  if (dtVal instanceof Date) {
+    return Utilities.formatDate(dtVal, Session.getScriptTimeZone(), "MM/dd/yyyy HH:mm");
+  }
+  const str = String(dtVal).trim();
+  if (!str) return "";
+  const d = parseLocalDate(str);
+  if (d && !isNaN(d.getTime())) {
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    if (str.includes('T') || str.includes(':')) {
+      const hh = String(d.getHours()).padStart(2, '0');
+      const min = String(d.getMinutes()).padStart(2, '0');
+      return `${mm}/${dd}/${yyyy} ${hh}:${min}`;
+    }
+    return `${mm}/${dd}/${yyyy}`;
+  }
+  return str;
+}
+
+/**
+ * Parses a date or string value from System Log into an epoch millisecond timestamp.
+ */
+function parseLogDateToTimestamp(dtVal) {
+  if (!dtVal) return null;
+  if (dtVal instanceof Date) return isNaN(dtVal.getTime()) ? null : dtVal.getTime();
+  const str = String(dtVal).trim();
+  if (!str) return null;
+
+  // Match MM/dd/yyyy HH:mm or MM/dd/yyyy
+  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (slashMatch) {
+    const month = parseInt(slashMatch[1], 10) - 1;
+    const day = parseInt(slashMatch[2], 10);
+    const year = parseInt(slashMatch[3], 10);
+    const hours = slashMatch[4] !== undefined ? parseInt(slashMatch[4], 10) : 0;
+    const minutes = slashMatch[5] !== undefined ? parseInt(slashMatch[5], 10) : 0;
+    const d = new Date(year, month, day, hours, minutes, 0, 0);
+    return isNaN(d.getTime()) ? null : d.getTime();
+  }
+
+  // Fallback to parseLocalDate (ISO / YYYY-MM-DD)
+  const d = parseLocalDate(str);
+  return (d && !isNaN(d.getTime())) ? d.getTime() : null;
+}
+
+const CHURCH_TIMEZONE_MAP = {
+  // Eastern Time (America/New_York)
+  'atlanta': 'America/New_York', 'boston': 'America/New_York', 'brooklyn': 'America/New_York',
+  'elizabeth': 'America/New_York', 'flushing': 'America/New_York', 'hillsborough': 'America/New_York',
+  'manhattan': 'America/New_York', 'miami': 'America/New_York', 'orlando': 'America/New_York',
+  'philadelphia': 'America/New_York', 'queens': 'America/New_York', 'raleigh': 'America/New_York',
+  'tampa': 'America/New_York', 'washington': 'America/New_York', 'dc': 'America/New_York',
+  'new jersey': 'America/New_York', 'new york': 'America/New_York', 'pennsylvania': 'America/New_York',
+  'massachusetts': 'America/New_York', 'georgia': 'America/New_York', 'florida': 'America/New_York',
+  'north carolina': 'America/New_York', 'east region': 'America/New_York', 'eastern': 'America/New_York',
+  'ncc': 'America/New_York',
+
+  // Central Time (America/Chicago)
+  'austin': 'America/Chicago', 'chicago': 'America/Chicago', 'dallas': 'America/Chicago',
+  'houston': 'America/Chicago', 'rolling meadows': 'America/Chicago', 'fort worth': 'America/Chicago',
+  'texas': 'America/Chicago', 'illinois': 'America/Chicago', 'midwest': 'America/Chicago', 'central region': 'America/Chicago',
+
+  // Mountain Time (America/Denver / America/Phoenix)
+  'denver': 'America/Denver', 'colorado': 'America/Denver', 'phoenix': 'America/Phoenix', 'arizona': 'America/Phoenix',
+
+  // Pacific Time (America/Los_Angeles)
+  'baldwin park': 'America/Los_Angeles', 'canoga park': 'America/Los_Angeles', 'cerritos': 'America/Los_Angeles',
+  'east bay': 'America/Los_Angeles', 'garden grove': 'America/Los_Angeles', 'glendale': 'America/Los_Angeles',
+  'irvine': 'America/Los_Angeles', 'ontario': 'America/Los_Angeles', 'pacifica': 'America/Los_Angeles',
+  'portland': 'America/Los_Angeles', 'sacramento': 'America/Los_Angeles', 'san diego': 'America/Los_Angeles',
+  'san francisco': 'America/Los_Angeles', 'san jose': 'America/Los_Angeles', 'seattle': 'America/Los_Angeles',
+  'california': 'America/Los_Angeles', 'washington state': 'America/Los_Angeles', 'oregon': 'America/Los_Angeles',
+  'west region': 'America/Los_Angeles', 'pacific': 'America/Los_Angeles',
+  'northwest region': 'America/Los_Angeles', 'nwr': 'America/Los_Angeles',
+  'southwest region': 'America/Los_Angeles', 'swr': 'America/Los_Angeles',
+
+  // Hawaii Time (Pacific/Honolulu)
+  'honolulu': 'Pacific/Honolulu', 'hawaii': 'Pacific/Honolulu'
+};
+
+/**
+ * Resolves the host church or regional IANA time zone identifier from text.
+ */
+function resolveChurchTimeZone(text, fallbackTz) {
+  if (!text) return fallbackTz || Session.getScriptTimeZone();
+  const lower = String(text).toLowerCase();
+  for (const key in CHURCH_TIMEZONE_MAP) {
+    if (lower.includes(key)) {
+      return CHURCH_TIMEZONE_MAP[key];
+    }
+  }
+  return fallbackTz || Session.getScriptTimeZone();
+}
+
 function syncActiveEventsFromSystemLog() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  assertCallerAuthorized_();
+  return syncActiveEventsFromSystemLogInternal_();
+}
+
+function syncActiveEventsFromSystemLogInternal_() {
+  const props = PropertiesService.getScriptProperties();
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    const masterId = props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
+    try {
+      ss = SpreadsheetApp.openById(masterId);
+    } catch (e) {
+      Logger.log("Failed to open master spreadsheet by ID: " + e.message);
+    }
+  }
+  if (!ss) {
+    return { synced: 0, total: 0, message: "Could not open active or master spreadsheet." };
+  }
+
   const logSheet = ss.getSheetByName("System Log");
   if (!logSheet) {
     return { synced: 0, total: 0, message: "No 'System Log' sheet found in active spreadsheet." };
@@ -76,6 +575,7 @@ function syncActiveEventsFromSystemLog() {
   const headers = data[0];
   const titleIdx = headers.indexOf("Event Title");
   const templateIdx = headers.indexOf("Template Name");
+  const coordinatorIdx = headers.indexOf("Coordinator");
   const formUrlIdx = headers.indexOf("Form URL");
   const respSsUrlIdx = headers.indexOf("Response Sheet URL");
   const folderUrlIdx = headers.indexOf("Drive Folder URL");
@@ -84,38 +584,43 @@ function syncActiveEventsFromSystemLog() {
   const regOpenIdx = headers.indexOf("Registration Open");
   const regCloseIdx = headers.indexOf("Registration Close");
   const eventStartIdx = headers.indexOf("Event Start Date");
+  const eventEndIdx = headers.indexOf("Event End Date");
   
-  const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
   const archivedIds = JSON.parse(props.getProperty('ArchivedFormIds') || '[]');
   
   let syncedCount = 0;
-  const urlMap = (respSsUrlIdx !== -1) ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, data.length, respSsUrlIdx + 1) : {};
+  const respSsUrlMap = (respSsUrlIdx !== -1) ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, data.length, respSsUrlIdx + 1) : {};
+  const folderUrlMap = (folderUrlIdx !== -1) ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, data.length, folderUrlIdx + 1) : {};
   
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     
-    // Ignore archived events in System Log
-    if (archiveStatusIdx !== -1 && String(row[archiveStatusIdx]).toLowerCase().trim() === "archived") {
-      continue;
-    }
-
-    const eventTitle = (titleIdx !== -1 && row[titleIdx]) ? String(row[titleIdx]).trim() : ((templateIdx !== -1 && row[templateIdx]) ? String(row[templateIdx]).trim() : "Event " + i);
+    const rawTitle = (titleIdx !== -1 && row[titleIdx]) ? String(row[titleIdx]).trim() : "";
+    const tmplName = (templateIdx !== -1 && row[templateIdx]) ? String(row[templateIdx]).trim() : "";
+    const isEmailTitle = rawTitle.includes('@');
+    const eventTitle = (!isEmailTitle && rawTitle) ? rawTitle : (tmplName || ("Event " + i));
     const formUrl = formUrlIdx !== -1 ? String(row[formUrlIdx]).trim() : "";
     const rawRespSsVal = respSsUrlIdx !== -1 ? String(row[respSsUrlIdx]).trim() : "";
-    let respSsUrl = urlMap[i + 1] || "";
+    const rawFolderVal = folderUrlIdx !== -1 ? String(row[folderUrlIdx]).trim() : "";
+
+    let respSsUrl = respSsUrlMap[i + 1] || "";
     if (!respSsUrl) {
       respSsUrl = resolveUrlFromRowData(logSheet, i + 1, {
         headers: headers,
         rowVals: row,
-        urlMap: urlMap
+        urlMap: respSsUrlMap
       });
     }
     if (!respSsUrl && rawRespSsVal) {
       respSsUrl = rawRespSsVal;
     }
 
-    const folderUrl = folderUrlIdx !== -1 ? String(row[folderUrlIdx]).trim() : "";
+    let folderUrl = folderUrlMap[i + 1] || "";
+    if (!folderUrl && rawFolderVal) {
+      folderUrl = rawFolderVal;
+    }
+
     const sendAs = sendAsIdx !== -1 ? String(row[sendAsIdx]).trim() : "us.events@tjc.org";
     
     // Extract sheetId
@@ -125,7 +630,14 @@ function syncActiveEventsFromSystemLog() {
       if (ssMatch) sheetId = ssMatch[1];
     }
 
-    // Check if any existing monitored form already matches this event by title, sheetUrl, or formUrl
+    // Extract folderId
+    let folderId = null;
+    if (folderUrl) {
+      const fMatch = folderUrl.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+      if (fMatch) folderId = fMatch[1];
+    }
+
+    // Check if any existing monitored form already matches this event by sheetId, title, or publishedUrl
     let formId = null;
     for (const id in formsToMonitor) {
       const cfg = formsToMonitor[id];
@@ -137,10 +649,19 @@ function syncActiveEventsFromSystemLog() {
         break;
       }
     }
+
+    // Handle archived events: purge from formsToMonitor if present
+    if (archiveStatusIdx !== -1 && String(row[archiveStatusIdx]).toLowerCase().trim() === "archived") {
+      if (formId) {
+        delete formsToMonitor[formId];
+        if (!archivedIds.includes(formId)) archivedIds.push(formId);
+      }
+      continue;
+    }
     
-    // If not found in existing formsToMonitor, resolve formId:
+    // If not found in existing formsToMonitor, resolve formId through all available paths:
     if (!formId) {
-      // 1. Check if Form URL is a direct form ID (not /d/e/)
+      // 1. Check if Form URL has direct form edit/view ID (not /d/e/)
       if (formUrl) {
         const directMatch = formUrl.match(/\/forms\/d\/([a-zA-Z0-9_-]+)/);
         if (directMatch && directMatch[1] !== 'e') {
@@ -148,7 +669,7 @@ function syncActiveEventsFromSystemLog() {
         }
       }
       
-      // 2. Resolve via Response Spreadsheet URL (Spreadsheet.getFormUrl() returns the direct form edit URL)
+      // 2. Resolve via Response Spreadsheet (Spreadsheet.getFormUrl())
       if (!formId && sheetId) {
         try {
           const respSs = SpreadsheetApp.openById(sheetId);
@@ -162,83 +683,172 @@ function syncActiveEventsFromSystemLog() {
         }
       }
       
-      // 3. Fallback: Search Drive Folder for Google Forms file
-      if (!formId && folderUrl) {
-        let folderId = null;
-        const folderMatch = folderUrl.match(/\/folders\/([a-zA-Z0-9_-]+)/);
-        if (folderMatch) {
-          folderId = folderMatch[1];
-        } else {
-          try {
-            const folders = DriveApp.getFoldersByName(folderUrl);
-            if (folders.hasNext()) folderId = folders.next().getId();
-          } catch (e) {}
+      // 3. Resolve via Drive Folder from Column I
+      if (!formId && folderId) {
+        try {
+          const folder = DriveApp.getFolderById(folderId);
+          const files = folder.getFilesByType(MimeType.GOOGLE_FORMS);
+          if (files.hasNext()) {
+            formId = files.next().getId();
+          }
+        } catch (e) {
+          Logger.log(`Could not search drive folder ${folderId}: ${e.message}`);
         }
-        if (folderId) {
-          try {
-            const folder = DriveApp.getFolderById(folderId);
-            const files = folder.getFilesByType(MimeType.GOOGLE_FORMS);
+      }
+
+      // 4. Resolve via parent folder of Response Spreadsheet
+      if (!formId && sheetId) {
+        try {
+          const ssFile = DriveApp.getFileById(sheetId);
+          const parents = ssFile.getParents();
+          if (parents.hasNext()) {
+            const parentFolder = parents.next();
+            const files = parentFolder.getFilesByType(MimeType.GOOGLE_FORMS);
             if (files.hasNext()) {
               formId = files.next().getId();
             }
-          } catch (e) {
-            Logger.log(`Could not search drive folder ${folderId}: ${e.message}`);
           }
+        } catch (e) {
+          Logger.log(`Could not search parent folder of sheet ${sheetId}: ${e.message}`);
+        }
+      }
+
+      // 5. Fallback: Search Drive across all drives for Google Form matching title
+      if (!formId && eventTitle) {
+        try {
+          const cleanTitle = eventTitle.replace(/'/g, "\\'");
+          const files = DriveApp.searchFiles(`title contains '${cleanTitle}' and mimeType = 'application/vnd.google-apps.form' and trashed = false`);
+          if (files.hasNext()) {
+            formId = files.next().getId();
+          }
+        } catch (e) {
+          Logger.log(`Could not search Drive for form by title '${eventTitle}': ${e.message}`);
         }
       }
     }
     
-    // Skip if in archived IDs
+    // Skip if in archived IDs (and backfill Archive Status if blank)
     if (formId && archivedIds.includes(formId)) {
+      if (archiveStatusIdx !== -1 && String(row[archiveStatusIdx]).toLowerCase().trim() !== "archived") {
+        try {
+          logSheet.getRange(i + 1, archiveStatusIdx + 1).setValue("Archived");
+        } catch (wErr) {
+          Logger.log("Could not backfill Archive Status in System Log: " + wErr.message);
+        }
+      }
       continue;
     }
 
     if (formId) {
-      // Check live acceptance status of form if new
+      // Check live acceptance status of form
       let isFormAccepting = true;
       let formTitleLive = eventTitle;
+      let formDescLive = "";
+      let livePubUrl = formUrl || `https://docs.google.com/forms/d/${formId}/viewform`;
+      let liveEditUrl = `https://docs.google.com/forms/d/${formId}/edit`;
+
       try {
         const formObj = FormApp.openById(formId);
         isFormAccepting = formObj.isAcceptingResponses();
         if (formObj.getTitle()) formTitleLive = formObj.getTitle();
+        formDescLive = formObj.getDescription() || "";
+        livePubUrl = formObj.getPublishedUrl() || livePubUrl;
+        liveEditUrl = formObj.getEditUrl() || liveEditUrl;
       } catch (fErr) {}
 
-      const regOpenVal = (regOpenIdx !== -1 && row[regOpenIdx]) ? (new Date(row[regOpenIdx]).getTime() || null) : null;
-      const regCloseVal = (regCloseIdx !== -1 && row[regCloseIdx]) ? (new Date(row[regCloseIdx]).getTime() || null) : null;
-      const eventStartVal = (eventStartIdx !== -1 && row[eventStartIdx]) ? (new Date(row[eventStartIdx]).getTime() || null) : null;
-      const hasExactTime = !!(regCloseIdx !== -1 && row[regCloseIdx] && String(row[regCloseIdx]).includes(':'));
+      const cleanTitle = (formTitleLive && !formTitleLive.includes('@')) ? formTitleLive : (eventTitle || ("Event " + i));
+      const coordEmail = (coordinatorIdx !== -1 && row[coordinatorIdx]) ? String(row[coordinatorIdx]).trim().toLowerCase() : "";
+
+      // Parse dates from System Log row if present
+      const rawRegOpen = (regOpenIdx !== -1 && row[regOpenIdx]) ? row[regOpenIdx] : "";
+      const rawRegClose = (regCloseIdx !== -1 && row[regCloseIdx]) ? row[regCloseIdx] : "";
+      const rawEventStart = (eventStartIdx !== -1 && row[eventStartIdx]) ? row[eventStartIdx] : "";
+
+      const parsedStart = parseLogDateToTimestamp(rawRegOpen);
+      const parsedEnd = parseLogDateToTimestamp(rawRegClose);
+      const parsedEvStart = parseLogDateToTimestamp(rawEventStart);
+      const rawEventEnd = (eventEndIdx !== -1 && row[eventEndIdx]) ? row[eventEndIdx] : "";
+      let parsedEvEnd = parseLogDateToTimestamp(rawEventEnd);
+
+      // Resolve host church time zone from event title, response sheet, and drive folder
+      const eventTz = resolveChurchTimeZone(cleanTitle + " " + rawRespSsVal + " " + rawFolderVal, Session.getScriptTimeZone());
+
+      // Event End Date missing in System Log: recover it from the form description ("Event Dates: <start> - <end>")
+      // and write it back to the System Log so it only needs to be derived once.
+      if (!parsedEvEnd && formDescLive) {
+        const descEnd = parseEventEndFromDescription_(formDescLive, eventTz);
+        if (descEnd) {
+          parsedEvEnd = descEnd.timestamp;
+          if (eventEndIdx !== -1) {
+            try {
+              logSheet.getRange(i + 1, eventEndIdx + 1).setValue(descEnd.display);
+            } catch (wErr) {
+              Logger.log("Could not write Event End Date to System Log: " + wErr.message);
+            }
+          }
+        }
+      }
 
       if (!formsToMonitor[formId]) {
         formsToMonitor[formId] = {
-          title: formTitleLive || eventTitle,
-          start: regOpenVal,
-          end: regCloseVal,
-          eventStart: eventStartVal,
-          isExactEnd: hasExactTime,
+          title: cleanTitle,
+          start: parsedStart || null,
+          end: parsedEnd || null,
+          eventStart: parsedEvStart || null,
+          eventEnd: parsedEvEnd || null,
+          isExactEnd: !!parsedEnd,
           max: null,
           contactEmail: sendAs || "us.events@tjc.org",
-          timeZone: Session.getScriptTimeZone(),
+          coordinatorEmail: coordEmail || null,
+          timeZone: eventTz,
           isZh: false,
           sheetId: sheetId,
+          sheetUrl: respSsUrl || (sheetId ? `https://docs.google.com/spreadsheets/d/${sheetId}/edit` : ""),
+          publishedUrl: livePubUrl,
+          editUrl: liveEditUrl,
           isAutoClosed: !isFormAccepting
         };
         syncedCount++;
       } else {
-        if (!formsToMonitor[formId].title || formsToMonitor[formId].title.startsWith("Unknown Event") || formsToMonitor[formId].title.startsWith("Event (ID:")) {
-          formsToMonitor[formId].title = formTitleLive || eventTitle;
+        // Update cached metadata and backfill dates and timezone from System Log if present
+        formsToMonitor[formId].timeZone = eventTz;
+        if (!formsToMonitor[formId].title || formsToMonitor[formId].title.includes('@') || formsToMonitor[formId].title.startsWith("Unknown Event") || formsToMonitor[formId].title.startsWith("Event (ID:")) {
+          formsToMonitor[formId].title = cleanTitle;
+        }
+        if (!formsToMonitor[formId].coordinatorEmail && coordEmail) {
+          formsToMonitor[formId].coordinatorEmail = coordEmail;
         }
         if (!formsToMonitor[formId].sheetId && sheetId) {
           formsToMonitor[formId].sheetId = sheetId;
         }
-        if (!formsToMonitor[formId].start && regOpenVal) formsToMonitor[formId].start = regOpenVal;
-        if (!formsToMonitor[formId].end && regCloseVal) formsToMonitor[formId].end = regCloseVal;
-        if (formsToMonitor[formId].isExactEnd === undefined && regCloseVal) formsToMonitor[formId].isExactEnd = hasExactTime;
-        if (!formsToMonitor[formId].eventStart && eventStartVal) formsToMonitor[formId].eventStart = eventStartVal;
+        if (!formsToMonitor[formId].sheetUrl && respSsUrl) {
+          formsToMonitor[formId].sheetUrl = respSsUrl;
+        }
+        if (!formsToMonitor[formId].publishedUrl && livePubUrl) {
+          formsToMonitor[formId].publishedUrl = livePubUrl;
+        }
+        if (!formsToMonitor[formId].editUrl && liveEditUrl) {
+          formsToMonitor[formId].editUrl = liveEditUrl;
+        }
+        if (parsedStart) {
+          formsToMonitor[formId].start = parsedStart;
+        }
+        if (parsedEnd) {
+          formsToMonitor[formId].end = parsedEnd;
+          formsToMonitor[formId].isExactEnd = true;
+        }
+        if (parsedEvStart) {
+          formsToMonitor[formId].eventStart = parsedEvStart;
+        }
+        if (parsedEvEnd) {
+          formsToMonitor[formId].eventEnd = parsedEvEnd;
+        }
       }
     }
   }
   
-  saveFormsToMonitor(formsToMonitor, props);
+  props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
+  props.setProperty('ArchivedFormIds', JSON.stringify(archivedIds));
   
   // Ensure cron trigger exists
   const triggers = ScriptApp.getProjectTriggers();
@@ -270,18 +880,98 @@ function syncActiveEventsFromSystemLogMenu() {
   }
 }
 
+/**
+ * Parses the end of the "Event Dates: <start> - <end>" line in a generated form description.
+ * Handles the Unicode bold styling used in headings and optional weekday/time, e.g.
+ *   "Event Dates: Saturday, 01/02/2027, 5:00 PM - Friday, 01/08/2027, 3:00 PM"
+ *   "Event Dates: 12/19/2026 (Saturday) - 12/25/2026 (Friday)"
+ * Returns { timestamp, display } (display = System Log format) or null.
+ */
+function parseEventEndFromDescription_(desc, tz) {
+  try {
+    const text = String(desc).normalize('NFKC');
+    const m = text.match(/Event Dates?:\s*([^\n]+)/i);
+    if (!m) return null;
+    const line = m[1];
+    const parts = line.split(/\s+[-\u2013\u2014]\s+/);
+    const endPart = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+    const dm = endPart.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (!dm) return null;
+    const mm = ('0' + dm[1]).slice(-2), dd = ('0' + dm[2]).slice(-2), yyyy = dm[3];
+    const tm = endPart.slice(endPart.indexOf(dm[0]) + dm[0].length).match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    let hh = 23, mi = 59, hasTime = false;
+    if (tm) {
+      hh = parseInt(tm[1], 10) % 12 + (tm[3].toUpperCase() === 'PM' ? 12 : 0);
+      mi = parseInt(tm[2], 10);
+      hasTime = true;
+    }
+    const hhStr = ('0' + hh).slice(-2), miStr = ('0' + mi).slice(-2);
+    const ts = Utilities.parseDate(`${mm}/${dd}/${yyyy} ${hhStr}:${miStr}`, tz, "MM/dd/yyyy HH:mm").getTime();
+    return { timestamp: ts, display: hasTime ? `${mm}/${dd}/${yyyy} ${hhStr}:${miStr}` : `${mm}/${dd}/${yyyy}` };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Fallback when an event has no Event End Date: assume it ends this many days after its start.
+const EVENT_END_FALLBACK_DAYS_AFTER_START = 3;
+// Events are archived this many days after the END OF the day the event concludes.
+const EVENT_ARCHIVE_GRACE_DAYS = 1;
+
+/**
+ * Timestamp (ms) at which an event becomes archivable: the end of the calendar day on
+ * which the event concludes (in the event's time zone) plus EVENT_ARCHIVE_GRACE_DAYS.
+ * Uses Event End Date; if missing, falls back to Event Start Date + 3 days.
+ * Returns null if the event has neither date (never auto-archived).
+ */
+function getEventArchiveThreshold_(config) {
+  if (!config) return null;
+  let endTs = config.eventEnd || null;
+  if (!endTs && config.eventStart) {
+    endTs = config.eventStart + EVENT_END_FALLBACK_DAYS_AFTER_START * 24 * 60 * 60 * 1000;
+  }
+  if (!endTs) return null;
+  const tz = config.timeZone || Session.getScriptTimeZone();
+  const ymd = Utilities.formatDate(new Date(endTs), tz, "yyyy-MM-dd").split("-").map(Number);
+  // Midnight starting (end day + 1 + grace days) = end of event day + grace
+  const target = new Date(Date.UTC(ymd[0], ymd[1] - 1, ymd[2] + 1 + EVENT_ARCHIVE_GRACE_DAYS));
+  const targetStr = Utilities.formatDate(target, "UTC", "yyyy-MM-dd");
+  return Utilities.parseDate(targetStr, tz, "yyyy-MM-dd").getTime();
+}
+
+/**
+ * True only when the event itself has concluded and the archive grace period has passed.
+ * Closed registration does not count.
+ */
+function isEventConcluded_(config, nowMs) {
+  const threshold = getEventArchiveThreshold_(config);
+  return threshold !== null && nowMs >= threshold;
+}
+
 function getMonitoredEvents() {
+  const ctx = assertCallerAuthorized_();
   const props = PropertiesService.getScriptProperties();
   let formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+  let masterSsForScope = null;
   
-  // Auto-sync from System Log only if formsToMonitor is completely empty
+  // Auto-sync from System Log if any active non-archived events are missing
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const logSheet = ss.getSheetByName("System Log");
+    let ss = getMasterSpreadsheet_();
+    masterSsForScope = ss;
+    const logSheet = ss ? ss.getSheetByName("System Log") : null;
     if (logSheet && logSheet.getLastRow() > 1) {
-      const logRows = logSheet.getLastRow() - 1;
-      if (Object.keys(formsToMonitor).length === 0 && logRows > 0) {
-        syncActiveEventsFromSystemLog();
+      const logData = logSheet.getDataRange().getValues();
+      const headers = logData[0];
+      const archiveStatusIdx = headers.indexOf("Archive Status");
+      let activeCountInLog = 0;
+      for (let r = 1; r < logData.length; r++) {
+        const isArchived = archiveStatusIdx !== -1 && String(logData[r][archiveStatusIdx]).toLowerCase().trim() === "archived";
+        if (!isArchived) activeCountInLog++;
+      }
+      
+      // If the number of monitored events is less than active events in System Log, or if formsToMonitor is empty, auto-sync
+      if (Object.keys(formsToMonitor).length < activeCountInLog || Object.keys(formsToMonitor).length === 0) {
+        syncActiveEventsFromSystemLogInternal_();
         formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
       }
     }
@@ -290,6 +980,7 @@ function getMonitoredEvents() {
   }
 
   const results = [];
+  let purged = false;
   
   for (const formId in formsToMonitor) {
     const config = formsToMonitor[formId];
@@ -299,14 +990,20 @@ function getMonitoredEvents() {
     let editUrl = config.editUrl || (formId ? `https://docs.google.com/forms/d/${formId}/edit` : "");
     let sheetUrl = config.sheetUrl || (sId ? `https://docs.google.com/spreadsheets/d/${sId}/edit` : "");
     
-    // Quick fallback to get title and acceptance status if needed
+    // Quick fallback to get title and acceptance status; purge if form is trashed or deleted
     let isAccepting = true;
     try {
+      const file = DriveApp.getFileById(formId);
+      if (file.isTrashed()) {
+        delete formsToMonitor[formId];
+        purged = true;
+        continue;
+      }
       const form = FormApp.openById(formId);
       isAccepting = form.isAcceptingResponses();
       if (!title || title.startsWith("Unknown Event") || title.startsWith("Event (ID:")) {
         title = String(form.getTitle() || "");
-        if (!title) title = String(DriveApp.getFileById(formId).getName() || "");
+        if (!title) title = String(file.getName() || "");
         publishedUrl = form.getPublishedUrl() || publishedUrl;
         editUrl = form.getEditUrl() || editUrl;
         config.title = title;
@@ -317,24 +1014,31 @@ function getMonitoredEvents() {
           start: config.start,
           end: config.end,
           eventStart: config.eventStart || null,
+          eventEnd: config.eventEnd || null,
           isExactEnd: !!config.isExactEnd,
           max: config.max,
           contactEmail: config.contactEmail || "us.events@tjc.org",
+          coordinatorEmail: config.coordinatorEmail || null,
           timeZone: config.timeZone || Session.getScriptTimeZone(),
           isZh: !!config.isZh,
           sheetId: sId,
           pubTransId: config.pubTransId || config.publicTransportSheetId || null
         };
-        saveFormsToMonitor(formsToMonitor, props);
+        props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
       }
     } catch(e) {
-      title = title || "Event (ID: " + formId.substring(0, 8) + "...)";
+      delete formsToMonitor[formId];
+      purged = true;
+      continue;
     }
 
-    // Exclude events where registration is closed (unless scheduled with a future start date)
-    const now = new Date().getTime();
-    const isFutureScheduled = config.start && now < config.start;
-    if (!isAccepting && !isFutureScheduled) {
+    // An event stays listed until it has concluded (registration being closed does NOT hide it).
+    // Concluded events are archived by masterFormLifecycleCron.
+    if (isEventConcluded_(config, new Date().getTime())) {
+      continue;
+    }
+
+    if (!canCallerAccessEvent_(ctx, formId, config, masterSsForScope)) {
       continue;
     }
     
@@ -347,11 +1051,16 @@ function getMonitoredEvents() {
       sheetUrl: sheetUrl
     });
   }
+
+  if (purged) {
+    props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
+  }
   
   return results;
 }
 
 function getEventDetails(formId) {
+  assertCallerCanAccessEvent_(formId);
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
   const config = formsToMonitor[formId] || {};
@@ -398,15 +1107,17 @@ function getEventDetails(formId) {
       start: config.start,
       end: config.end,
       eventStart: config.eventStart || null,
+      eventEnd: config.eventEnd || null,
       isExactEnd: !!config.isExactEnd,
       max: config.max,
       contactEmail: config.contactEmail || "us.events@tjc.org",
+      coordinatorEmail: config.coordinatorEmail || null,
       timeZone: config.timeZone || Session.getScriptTimeZone(),
       isZh: !!config.isZh,
       sheetId: sId,
       pubTransId: config.pubTransId || config.publicTransportSheetId || null
     };
-    saveFormsToMonitor(formsToMonitor, props);
+    props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
   }
   
   return {
@@ -421,8 +1132,97 @@ function getEventDetails(formId) {
   };
 }
 
+function ensureFormSubmitTrigger_(sheetId) {
+  if (!sheetId) return { created: false, existed: false, error: 'Missing spreadsheet ID' };
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    const trig = triggers[i];
+    if (trig.getHandlerFunction() === 'masterRespondToRegistration' && trig.getTriggerSourceId() === sheetId) {
+      return { created: false, existed: true };
+    }
+  }
+  try {
+    ScriptApp.newTrigger('masterRespondToRegistration')
+      .forSpreadsheet(sheetId)
+      .onFormSubmit()
+      .create();
+    Logger.log(`Installed onFormSubmit trigger for spreadsheet ${sheetId}`);
+    return { created: true, existed: false };
+  } catch (err) {
+    Logger.log(`Failed to install onFormSubmit trigger for spreadsheet ${sheetId}: ${err.message}`);
+    return { created: false, existed: false, error: err.message };
+  }
+}
+
+function restoreActiveEventTriggersMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties();
+  const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+  const now = Date.now();
+  let restored = 0;
+  let alreadyOk = 0;
+  let failed = 0;
+  const details = [];
+  let changed = false;
+
+  for (const formId in formsToMonitor) {
+    const config = formsToMonitor[formId];
+    if (!config || isEventConcluded_(config, now)) continue;
+
+    let sheetId = config.sheetId;
+    if (!sheetId) {
+      try {
+        sheetId = FormApp.openById(formId).getDestinationId();
+        if (sheetId) {
+          config.sheetId = sheetId;
+          changed = true;
+        }
+      } catch (e) {
+        Logger.log(`restoreActiveEventTriggersMenu: could not resolve sheetId for ${formId}: ${e.message}`);
+      }
+    }
+
+    if (!sheetId) {
+      failed++;
+      details.push(`- ${config.title || formId}: could not resolve response spreadsheet ID`);
+      continue;
+    }
+
+    const res = ensureFormSubmitTrigger_(sheetId);
+    if (config.triggerReleased) {
+      config.triggerReleased = false;
+      changed = true;
+    }
+
+    if (res.created) {
+      restored++;
+      details.push(`- ${config.title || formId}: RESTORED`);
+    } else if (res.existed) {
+      alreadyOk++;
+    } else {
+      failed++;
+      details.push(`- ${config.title || formId}: FAILED (${res.error || 'unknown error'})`);
+    }
+  }
+
+  if (changed) {
+    props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
+  }
+
+  const summary = [
+    `Active Event Submit Trigger Check Complete:`,
+    `• Restored: ${restored}`,
+    `• Already Active: ${alreadyOk}`,
+    `• Failed: ${failed}`
+  ];
+  if (details.length > 0) {
+    summary.push('', 'Details:', ...details);
+  }
+  ui.alert('Restore Active Event Submit Triggers', summary.join('\n'), ui.ButtonSet.OK);
+}
+
 function updateMonitoredEvent(formId, updatedConfig) {
-  verifyEventCoordinatorOrAdmin(formId);
+  assertCallerCanAccessEvent_(formId);
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -442,18 +1242,21 @@ function updateMonitoredEvent(formId, updatedConfig) {
       start: updatedConfig.start !== undefined ? updatedConfig.start : existing.start,
       end: updatedConfig.end !== undefined ? updatedConfig.end : existing.end,
       eventStart: updatedConfig.eventStart !== undefined ? updatedConfig.eventStart : (existing.eventStart || null),
+      eventEnd: updatedConfig.eventEnd !== undefined ? updatedConfig.eventEnd : (existing.eventEnd || null),
       isExactEnd: updatedConfig.isExactEnd !== undefined ? !!updatedConfig.isExactEnd : !!existing.isExactEnd,
       max: updatedConfig.max !== undefined ? updatedConfig.max : existing.max,
       contactEmail: updatedConfig.contactEmail !== undefined ? updatedConfig.contactEmail : (existing.contactEmail || "us.events@tjc.org"),
+      coordinatorEmail: updatedConfig.coordinatorEmail !== undefined ? updatedConfig.coordinatorEmail : (existing.coordinatorEmail || null),
       timeZone: updatedConfig.timeZone || existing.timeZone || Session.getScriptTimeZone(),
       isZh: updatedConfig.isZh !== undefined ? !!updatedConfig.isZh : !!existing.isZh,
       sheetId: sId,
-      pubTransId: pId
+      pubTransId: pId,
+      triggerReleased: false
     };
     
-    saveFormsToMonitor(formsToMonitor, props);
+    props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
     
-    // Also sync contactEmail with response spreadsheet's Settings sheet if present
+    // Also sync contactEmail with response spreadsheet's Settings sheet and maxAttendees in Form description
     try {
       const form = FormApp.openById(formId);
       const destId = form.getDestinationId();
@@ -464,8 +1267,91 @@ function updateMonitoredEvent(formId, updatedConfig) {
           settingsSheet.getRange("B4").setValue(updatedConfig.contactEmail);
         }
       }
+
+      if (updatedConfig.max !== undefined) {
+        let desc = form.getDescription() || "";
+        let updatedDesc = desc;
+        const maxRegex = /(𝗠𝗮𝘅𝗶𝗺𝘂𝗺 𝗔𝘁𝘁𝗲𝗻𝗱𝗲𝗲𝘀|Maximum Attendees)\s*:\s*\d+/g;
+        const zhMaxRegex = /(人數上限)\s*:\s*\d+/g;
+
+        if (updatedConfig.max) {
+          if (maxRegex.test(updatedDesc)) {
+            updatedDesc = updatedDesc.replace(maxRegex, `$1: ${updatedConfig.max}`);
+          } else {
+            updatedDesc = updatedDesc ? `${updatedDesc}\n\n𝗠𝗮𝘅𝗶𝗺𝘂𝗺 𝗔𝘁𝘁𝗲𝗻𝗱𝗲𝗲𝘀: ${updatedConfig.max}` : `𝗠𝗮𝘅𝗶𝗺𝘂𝗺 𝗔𝘁𝘁𝗲𝗻𝗱𝗲𝗲𝘀: ${updatedConfig.max}`;
+          }
+          if (zhMaxRegex.test(updatedDesc)) {
+            updatedDesc = updatedDesc.replace(zhMaxRegex, `$1: ${updatedConfig.max}`);
+          }
+        } else {
+          updatedDesc = updatedDesc
+            .replace(/\n*(𝗠𝗮𝘅𝗶𝗺𝘂𝗺 𝗔𝘁𝘁𝗲𝗻𝗱𝗲𝗲𝘀|Maximum Attendees)\s*:\s*\d+/g, "")
+            .replace(/\n*(人數上限)\s*:\s*\d+/g, "")
+            .trim();
+        }
+
+        if (updatedDesc !== desc) {
+          form.setDescription(updatedDesc);
+        }
+      }
     } catch (err) {
-      Logger.log("Could not update Settings sheet: " + err.message);
+      Logger.log("Could not update Settings sheet or Form description: " + err.message);
+    }
+
+    // Two-Way Sync: Update System Log date columns
+    try {
+      let masterSs = SpreadsheetApp.getActiveSpreadsheet();
+      if (!masterSs) {
+        const masterId = props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
+        try { masterSs = SpreadsheetApp.openById(masterId); } catch (e) {}
+      }
+      const logSheet = masterSs ? masterSs.getSheetByName("System Log") : null;
+      if (logSheet && logSheet.getLastRow() > 1) {
+        const logData = logSheet.getDataRange().getValues();
+        const headers = logData[0];
+        const formUrlIdx = headers.indexOf("Form URL");
+        const respSsUrlIdx = headers.indexOf("Response Sheet URL");
+        const titleIdx = headers.indexOf("Event Title");
+        const regOpenIdx = headers.indexOf("Registration Open");
+        const regCloseIdx = headers.indexOf("Registration Close");
+        const eventStartIdx = headers.indexOf("Event Start Date");
+        const eventEndIdx = headers.indexOf("Event End Date");
+
+        const targetTitle = String(formsToMonitor[formId].title || "").toLowerCase();
+
+        for (let r = 1; r < logData.length; r++) {
+          const rowFormUrl = formUrlIdx !== -1 ? String(logData[r][formUrlIdx]) : "";
+          const rowRespVal = respSsUrlIdx !== -1 ? String(logData[r][respSsUrlIdx]) : "";
+          const rowTitle = titleIdx !== -1 ? String(logData[r][titleIdx]).toLowerCase() : "";
+
+          const matchesForm = (rowFormUrl && rowFormUrl.includes(formId));
+          const matchesSheet = (sId && rowRespVal && rowRespVal.includes(sId));
+          const matchesTitle = (targetTitle && rowTitle && (targetTitle === rowTitle || targetTitle.includes(rowTitle)));
+
+          if (matchesForm || matchesSheet || matchesTitle) {
+            const tz = formsToMonitor[formId].timeZone || Session.getScriptTimeZone();
+            if (regOpenIdx !== -1 && updatedConfig.start !== undefined) {
+              const openStr = updatedConfig.start ? Utilities.formatDate(new Date(updatedConfig.start), tz, "MM/dd/yyyy HH:mm") : "";
+              logSheet.getRange(r + 1, regOpenIdx + 1).setValue(openStr);
+            }
+            if (regCloseIdx !== -1 && updatedConfig.end !== undefined) {
+              const closeStr = updatedConfig.end ? Utilities.formatDate(new Date(updatedConfig.end), tz, "MM/dd/yyyy HH:mm") : "";
+              logSheet.getRange(r + 1, regCloseIdx + 1).setValue(closeStr);
+            }
+            if (eventStartIdx !== -1 && updatedConfig.eventStart !== undefined) {
+              const evStartStr = updatedConfig.eventStart ? Utilities.formatDate(new Date(updatedConfig.eventStart), tz, "MM/dd/yyyy HH:mm") : "";
+              logSheet.getRange(r + 1, eventStartIdx + 1).setValue(evStartStr);
+            }
+            if (eventEndIdx !== -1 && updatedConfig.eventEnd !== undefined) {
+              const evEndStr = updatedConfig.eventEnd ? Utilities.formatDate(new Date(updatedConfig.eventEnd), tz, "MM/dd/yyyy HH:mm") : "";
+              logSheet.getRange(r + 1, eventEndIdx + 1).setValue(evEndStr);
+            }
+            break;
+          }
+        }
+      }
+    } catch (logErr) {
+      Logger.log("Could not update dates in System Log: " + logErr.message);
     }
 
     // Ensure cron trigger exists
@@ -481,6 +1367,11 @@ function updateMonitoredEvent(formId, updatedConfig) {
       ScriptApp.newTrigger('masterFormLifecycleCron').timeBased().everyHours(1).create();
     }
 
+    // Ensure onFormSubmit trigger exists if event is not concluded
+    if (sId && !isEventConcluded_(formsToMonitor[formId], Date.now())) {
+      ensureFormSubmitTrigger_(sId);
+    }
+
     // Re-run the lifecycle cron immediately to apply any date changes instantly
     masterFormLifecycleCron();
     
@@ -491,14 +1382,29 @@ function updateMonitoredEvent(formId, updatedConfig) {
 }
 
 function toggleEventAcceptingResponses(formId, shouldAccept) {
-  verifyEventCoordinatorOrAdmin(formId);
+  assertCallerCanAccessEvent_(formId);
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
     const form = FormApp.openById(formId);
     form.setAcceptingResponses(shouldAccept);
 
-    if (!shouldAccept) {
+    if (shouldAccept) {
+      try {
+        const destId = form.getDestinationId();
+        if (destId) {
+          ensureFormSubmitTrigger_(destId);
+        }
+        const props = PropertiesService.getScriptProperties();
+        const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+        if (formsToMonitor[formId] && formsToMonitor[formId].triggerReleased) {
+          formsToMonitor[formId].triggerReleased = false;
+          props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
+        }
+      } catch (trigErr) {
+        Logger.log("Could not restore submit trigger on reopen: " + trigErr.message);
+      }
+    } else {
       try {
         const destId = form.getDestinationId();
         if (destId) {
@@ -521,17 +1427,41 @@ function toggleEventAcceptingResponses(formId, shouldAccept) {
 }
 
 function archiveMonitoredEvent(formId) {
-  verifyEventCoordinatorOrAdmin(formId);
+  assertCallerCanAccessEvent_(formId);
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
+    return archiveMonitoredEventInternal_(formId);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Does the archive work; caller must already hold the script lock.
+// options.skipClose: auto-archive path, where the cron has already closed the form.
+function archiveMonitoredEventInternal_(formId, options) {
+  {
+    const skipClose = !!(options && options.skipClose);
+    const props = PropertiesService.getScriptProperties();
+    const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+    const existingCfg = formsToMonitor[formId] || {};
+
     let destId = null;
+    let publishedUrl = null;
     try {
       const form = FormApp.openById(formId);
-      form.setAcceptingResponses(false);
+      if (!skipClose) form.setAcceptingResponses(false);
       destId = form.getDestinationId();
+      publishedUrl = form.getPublishedUrl() || null;
     } catch (e) {
       Logger.log("Form may be already deleted or inaccessible: " + e.message);
+    }
+
+    if (!destId) {
+      destId = existingCfg.sheetId || (existingCfg.sheetUrl ? (existingCfg.sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || [])[1] : null);
+    }
+    if (!publishedUrl) {
+      publishedUrl = existingCfg.publishedUrl || null;
     }
 
     // Safely delete submit trigger tied to the destination spreadsheet
@@ -547,7 +1477,6 @@ function archiveMonitoredEvent(formId) {
     }
 
     // Record in ArchivedFormIds in ScriptProperties
-    const props = PropertiesService.getScriptProperties();
     const archivedIds = JSON.parse(props.getProperty('ArchivedFormIds') || '[]');
     if (!archivedIds.includes(formId)) {
       archivedIds.push(formId);
@@ -556,7 +1485,7 @@ function archiveMonitoredEvent(formId) {
 
     // Mark Archive Status in System Log
     try {
-      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0");
       const logSheet = ss.getSheetByName("System Log");
       if (logSheet && logSheet.getLastRow() > 1) {
         let headers = logSheet.getRange(1, 1, 1, logSheet.getLastColumn()).getValues()[0];
@@ -568,11 +1497,20 @@ function archiveMonitoredEvent(formId) {
         const formUrlCol = headers.indexOf("Form URL") + 1;
         const respUrlCol = headers.indexOf("Response Sheet URL") + 1;
         const logData = logSheet.getDataRange().getValues();
+        const respUrlMap = respUrlCol > 0 ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, logData.length, respUrlCol) : {};
+        const formUrlMap = formUrlCol > 0 ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, logData.length, formUrlCol) : {};
+        const normUrl = (u) => u ? String(u).trim().split(/[?#]/)[0].replace(/\/+$/, '') : '';
+        const normPubUrl = normUrl(publishedUrl);
+
         for (let r = 1; r < logData.length; r++) {
-          const fUrl = formUrlCol > 0 ? String(logData[r][formUrlCol - 1]) : "";
-          const sUrl = respUrlCol > 0 ? String(logData[r][respUrlCol - 1]) : "";
-          if ((fUrl && fUrl.includes(formId)) || (destId && sUrl && sUrl.includes(destId))) {
-            logSheet.getRange(r + 1, archiveColIdx).setValue("Archived");
+          const rowNum = r + 1;
+          const fUrl = formUrlMap[rowNum] || (formUrlCol > 0 ? String(logData[r][formUrlCol - 1]).trim() : "");
+          const sUrl = respUrlMap[rowNum] || (respUrlCol > 0 ? String(logData[r][respUrlCol - 1]).trim() : "");
+          const matchesFormId = fUrl && fUrl.includes(formId);
+          const matchesPubUrl = normPubUrl && fUrl && normUrl(fUrl) === normPubUrl;
+          const matchesDestId = destId && sUrl && sUrl.includes(destId);
+          if (matchesFormId || matchesPubUrl || matchesDestId) {
+            logSheet.getRange(rowNum, archiveColIdx).setValue("Archived");
           }
         }
       }
@@ -581,23 +1519,117 @@ function archiveMonitoredEvent(formId) {
     }
 
     // Remove from FormsToMonitor
-    const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
     if (formsToMonitor[formId]) {
       delete formsToMonitor[formId];
-      saveFormsToMonitor(formsToMonitor, props);
+      props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
     }
 
     return { success: true };
-  } finally {
-    lock.releaseLock();
+  }
+}
+
+/**
+ * Reconciles any concluded System Log rows whose Archive Status is still blank
+ * (e.g., if previously archived in ScriptProperties without updating System Log).
+ */
+function reconcileConcludedSystemLogRows_(props, now) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0");
+    const logSheet = ss ? ss.getSheetByName("System Log") : null;
+    if (!logSheet || logSheet.getLastRow() <= 1) return;
+
+    const logData = logSheet.getDataRange().getValues();
+    const headers = logData[0];
+    const archiveStatusIdx = headers.indexOf("Archive Status");
+    const titleIdx = headers.indexOf("Event Title");
+    const formUrlIdx = headers.indexOf("Form URL");
+    const respUrlIdx = headers.indexOf("Response Sheet URL");
+    const folderUrlIdx = headers.indexOf("Drive Folder URL");
+    const eventStartIdx = headers.indexOf("Event Start Date");
+    const eventEndIdx = headers.indexOf("Event End Date");
+
+    const candidates = [];
+    for (let r = 1; r < logData.length; r++) {
+      const row = logData[r];
+      const status = archiveStatusIdx !== -1 ? String(row[archiveStatusIdx]).toLowerCase().trim() : "";
+      if (status === "archived") continue;
+
+      const eventStart = eventStartIdx !== -1 ? parseLogDateToTimestamp(row[eventStartIdx]) : null;
+      const eventEnd = eventEndIdx !== -1 ? parseLogDateToTimestamp(row[eventEndIdx]) : null;
+      const titleText = [
+        titleIdx !== -1 ? row[titleIdx] : "",
+        respUrlIdx !== -1 ? row[respUrlIdx] : "",
+        folderUrlIdx !== -1 ? row[folderUrlIdx] : ""
+      ].join(" ");
+      const timeZone = resolveChurchTimeZone(titleText, Session.getScriptTimeZone());
+
+      if (isEventConcluded_({ eventStart: eventStart, eventEnd: eventEnd, timeZone: timeZone }, now)) {
+        candidates.push({ rowIndex: r, rowNum: r + 1, row: row });
+      }
+    }
+
+    if (candidates.length === 0) return;
+
+    let archiveColIdx = archiveStatusIdx + 1;
+    if (archiveColIdx === 0) {
+      archiveColIdx = headers.length + 1;
+      logSheet.getRange(1, archiveColIdx).setValue("Archive Status").setFontWeight("bold").setBackground("#f3f3f3");
+    }
+
+    const respUrlMap = respUrlIdx !== -1 ? fetchSmartChipUrlsFromSheetsApi(ss, "System Log", 2, logData.length, respUrlIdx + 1) : {};
+
+    candidates.forEach(function(item) {
+      const row = item.row;
+      const rowNum = item.rowNum;
+      const fUrl = formUrlIdx !== -1 ? String(row[formUrlIdx]).trim() : "";
+      const sUrl = respUrlMap[rowNum] || (respUrlIdx !== -1 ? String(row[respUrlIdx]).trim() : "");
+
+      let sheetId = null;
+      if (sUrl) {
+        const ssMatch = sUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+        if (ssMatch) sheetId = ssMatch[1];
+      }
+
+      let formId = null;
+      if (fUrl) {
+        const directMatch = fUrl.match(/\/forms\/d\/([a-zA-Z0-9_-]+)/);
+        if (directMatch && directMatch[1] !== 'e') {
+          formId = directMatch[1];
+        }
+      }
+      if (!formId && sheetId) {
+        try {
+          const editFormUrl = SpreadsheetApp.openById(sheetId).getFormUrl();
+          if (editFormUrl) {
+            const editMatch = editFormUrl.match(/\/forms\/d\/([a-zA-Z0-9_-]+)/);
+            if (editMatch) formId = editMatch[1];
+          }
+        } catch (e) {
+          Logger.log(`reconcileConcludedSystemLogRows_: could not open sheet ${sheetId}: ${e.message}`);
+        }
+      }
+
+      if (formId) {
+        archiveMonitoredEventInternal_(formId, { skipClose: true });
+      }
+
+      const currentVal = String(logSheet.getRange(rowNum, archiveColIdx).getValue() || "").toLowerCase().trim();
+      if (currentVal !== "archived") {
+        logSheet.getRange(rowNum, archiveColIdx).setValue("Archived");
+      }
+      Logger.log(`Reconciled concluded System Log row ${rowNum} as Archived.`);
+    });
+  } catch (e) {
+    Logger.log("reconcileConcludedSystemLogRows_ error: " + e.message);
   }
 }
 
 
 function getConfigData() {
+  assertCallerAuthorized_();
   const cache = CacheService.getScriptCache();
   try {
-    const cached = cache.get("USGA_CONFIG_DATA");
+    const cached = cache.get("USGA_CONFIG_DATA_V3");
     if (cached) {
       return JSON.parse(cached);
     }
@@ -605,15 +1637,11 @@ function getConfigData() {
     Logger.log("CacheService read error: " + cacheErr.message);
   }
 
-  let ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) {
-    try {
-      const props = PropertiesService.getScriptProperties();
-      const masterId = props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
-      ss = SpreadsheetApp.openById(masterId);
-    } catch(e) {
-      Logger.log("getConfigData could not open master spreadsheet: " + e.message);
-    }
+  let ss = null;
+  try {
+    ss = getMasterSpreadsheet_();
+  } catch (e) {
+    Logger.log("getConfigData could not open master spreadsheet: " + e.message);
   }
   if (!ss) {
     return { dictionary: [], templates: [], airportMapping: {} };
@@ -622,7 +1650,7 @@ function getConfigData() {
   const dictSheet = ss.getSheetByName('Field Dictionary');
   let dictionary = [];
   if (dictSheet) {
-    const data = dictSheet.getDataRange().getValues();
+    const data = dictSheet.getDataRange().getDisplayValues();
     for (let i = 1; i < data.length; i++) {
       if (data[i][1]) {
         let options = [];
@@ -635,7 +1663,7 @@ function getConfigData() {
           category: data[i][0],
           name: data[i][1],
           type: data[i][2],
-          required: data[i][3] === true || data[i][3] === 'TRUE' || data[i][3] === 'Yes',
+          required: data[i][3] === true || String(data[i][3]).toUpperCase() === 'TRUE' || String(data[i][3]).toLowerCase() === 'yes',
           options: options
         });
       }
@@ -682,7 +1710,7 @@ function getConfigData() {
   try {
     const serialized = JSON.stringify(result);
     if (serialized.length < 100000) {
-      cache.put("USGA_CONFIG_DATA", serialized, 3600); // 1 hour TTL
+      cache.put("USGA_CONFIG_DATA_V3", serialized, 3600); // 1 hour TTL
     }
   } catch (cacheErr) {
     Logger.log("CacheService write error: " + cacheErr.message);
@@ -700,171 +1728,12 @@ function getConfigData() {
  * (e.g., international phone numbers like "+54 1166513382" causing #ERROR!, or
  * leading-zero phone numbers losing their leading zero).
  */
-
-function isAuthorizedAdmin() {
-  const userEmail = Session.getActiveUser().getEmail().toLowerCase().trim();
-  if (!userEmail) {
-    return false;
-  }
-  const props = PropertiesService.getScriptProperties();
-  const adminList = (props.getProperty('ADMIN_EMAILS') || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-  
-  if (adminList.length > 0) {
-    return adminList.includes(userEmail);
-  }
-
-  // Fallback: Check spreadsheet owner and editors if ADMIN_EMAILS not explicitly set
-  try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
-    const owner = ss.getOwner() ? ss.getOwner().getEmail().toLowerCase().trim() : "";
-    if (owner && owner === userEmail) return true;
-  } catch (e) {}
-
-  const allowedDomain = (props.getProperty('ALLOWED_EMAIL_DOMAIN') || '@tjc.org').toLowerCase().trim();
-  const domainSuffix = allowedDomain.startsWith('@') ? allowedDomain : ('@' + allowedDomain);
-  if (userEmail.endsWith(domainSuffix)) {
-    try {
-      const ss = SpreadsheetApp.getActiveSpreadsheet();
-      const editors = ss.getEditors().map(e => e.getEmail().toLowerCase().trim());
-      if (editors.includes(userEmail)) return true;
-    } catch (e) {}
-  }
-
-  return false;
-}
-
-function verifyEventCoordinatorOrAdmin(formId) {
-  if (isAuthorizedAdmin()) return true;
-  const userEmail = Session.getActiveUser().getEmail().toLowerCase().trim();
-  if (!userEmail) throw new Error("Unauthorized: Active user session could not be verified.");
-
-  const props = PropertiesService.getScriptProperties();
-  const monitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
-  const cfg = monitor[formId];
-  if (cfg && cfg.contactEmail && cfg.contactEmail.toLowerCase().trim() === userEmail) {
-    return true;
-  }
-  throw new Error("Unauthorized: You do not have permission to modify or manage this event.");
-}
-
-function invalidateConfigCache() {
-  try {
-    CacheService.getScriptCache().remove("USGA_CONFIG_DATA");
-  } catch (e) {
-    Logger.log("Failed to invalidate config cache: " + e.message);
-  }
-}
-
-function findResponsesSheet(ss) {
-  if (!ss) return null;
-  const commonNames = ["Form Responses 1", "Form Responses", "Participants", "Responses", "表單回應 1", "表單回應"];
-  for (let i = 0; i < commonNames.length; i++) {
-    const sheet = ss.getSheetByName(commonNames[i]);
-    if (sheet) return sheet;
-  }
-  const sheets = ss.getSheets();
-  const systemNames = ["Summary Dashboard", "Pickup", "Drop-Off", "Lodging", "Room Inventory", "Host Church Rooms", "Change Log", "Check-In", "Logistics", "System Log", "Field Dictionary", "Templates", "Airport Mapping"];
-  for (let i = 0; i < sheets.length; i++) {
-    const s = sheets[i];
-    const name = s.getName();
-    if (systemNames.includes(name)) continue;
-    try {
-      const firstCell = s.getRange(1, 1).getValue();
-      if (typeof firstCell === 'string' && (firstCell.toLowerCase().includes('timestamp') || firstCell.includes('時間戳記'))) {
-        return s;
-      }
-    } catch (e) {}
-  }
-  for (let i = 0; i < sheets.length; i++) {
-    const s = sheets[i];
-    if (!systemNames.includes(s.getName())) {
-      return s;
-    }
-  }
-  return sheets[0];
-}
-
-function saveFormsToMonitor(monitor, props) {
-  props = props || PropertiesService.getScriptProperties();
-  if (!monitor || typeof monitor !== 'object') monitor = {};
-  
-  const now = new Date().getTime();
-  const pruned = {};
-  for (const id in monitor) {
-    const cfg = monitor[id];
-    if (!cfg) continue;
-    let isStale = false;
-    const endDateStr = cfg.eventStart || cfg.end;
-    if (endDateStr && cfg.isAutoClosed && cfg.triggerReleased) {
-      const diffDays = (now - new Date(endDateStr).getTime()) / (1000 * 60 * 60 * 24);
-      if (diffDays > 45) {
-        isStale = true;
-      }
-    }
-    if (!isStale) {
-      pruned[id] = {
-        title: cfg.title || "",
-        start: cfg.start || null,
-        end: cfg.end || null,
-        eventStart: cfg.eventStart || null,
-        isExactEnd: !!cfg.isExactEnd,
-        max: cfg.max !== null && cfg.max !== undefined && !isNaN(cfg.max) ? parseInt(cfg.max, 10) : null,
-        contactEmail: cfg.contactEmail || "us.events@tjc.org",
-        timeZone: cfg.timeZone || Session.getScriptTimeZone(),
-        isZh: !!cfg.isZh,
-        sheetId: cfg.sheetId || null,
-        pubTransId: cfg.pubTransId || null,
-        isAutoClosed: !!cfg.isAutoClosed,
-        triggerReleased: !!cfg.triggerReleased
-      };
-    }
-  }
-
-  let serialized = JSON.stringify(pruned);
-  if (serialized.length > 8500) {
-    Logger.log("WARNING: FormsToMonitor payload size is " + serialized.length + " bytes (near 9KB limit). Pruning events > 30 days old.");
-    for (const id in pruned) {
-      const cfg = pruned[id];
-      const endDateStr = cfg.eventStart || cfg.end;
-      if (endDateStr) {
-        const diffDays = (now - new Date(endDateStr).getTime()) / (1000 * 60 * 60 * 24);
-        if (diffDays > 30 && cfg.isAutoClosed) {
-          delete pruned[id];
-        }
-      }
-    }
-    serialized = JSON.stringify(pruned);
-  }
-
-  props.setProperty('FormsToMonitor', serialized);
-  return pruned;
-}
-
-function normalizeMonitoredConfig(cfg) {
-  if (!cfg || typeof cfg !== 'object') return {};
-  return {
-    title: cfg.title || "",
-    start: cfg.start || null,
-    end: cfg.end || null,
-    eventStart: cfg.eventStart || null,
-    isExactEnd: !!cfg.isExactEnd,
-    max: cfg.max !== null && cfg.max !== undefined && !isNaN(cfg.max) ? parseInt(cfg.max, 10) : null,
-    contactEmail: cfg.contactEmail || "us.events@tjc.org",
-    timeZone: cfg.timeZone || Session.getScriptTimeZone(),
-    isZh: !!cfg.isZh,
-    sheetId: cfg.sheetId || (cfg.sheetUrl ? (cfg.sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || [])[1] : null),
-    pubTransId: cfg.pubTransId || cfg.publicTransportSheetId || null,
-    isAutoClosed: !!cfg.isAutoClosed,
-    triggerReleased: !!cfg.triggerReleased
-  };
-}
-
 function formatSheetTextValue(val, isPhoneField) {
   if (val === null || val === undefined) return "";
   const str = String(val).trim();
   if (!str) return "";
   if (str.startsWith("'")) return str;
-  if (isPhoneField || /^[+=\-@\t\r]/.test(str)) {
+  if (isPhoneField || /^[+=\-]/.test(str)) {
     return "'" + str;
   }
   return str;
@@ -1013,6 +1882,7 @@ function setupLogisticsSheet(ss, selectedFieldNames) {
     "Name of Parent/Guardian": "Parent/Guardian",
     "Grade (As of September)": "Grade",
     "My current age group": "Age Group",
+    "Age Group": "Age Group",
     "Local Church": "Local Church/Place of Worship",
     "What fellowship": "Local Church/Place of Worship",
     "I will be staying at the hosting church.": "Staying at Host Church?",
@@ -1135,6 +2005,8 @@ function setupLodgingSheet(ss, selectedFieldNames) {
   if (names.some(n => n.includes("Name of Parent/Guardian") || (n.toLowerCase().includes("parent/guardian") && !n.toLowerCase().includes("signature")))) lodgHeaders.push("Parent/Guardian");
   if (names.some(n => n.includes("Local Church") || n.includes("What fellowship"))) lodgHeaders.push("Local Church/Place of Worship");
   if (names.some(isStayingAtChurchField)) lodgHeaders.push("Staying at Host Church?");
+  if (names.some(n => { const l = String(n).toLowerCase(); return l.includes("arrival date") || l.includes("抵達日期"); })) lodgHeaders.push("Arrival Date");
+  if (names.some(n => { const l = String(n).toLowerCase(); return l.includes("departure date") || l.includes("出發日期"); })) lodgHeaders.push("Departure Date");
   if (names.some(n => n.toLowerCase().includes("lodging before"))) lodgHeaders.push("Lodging Before");
   if (names.some(n => n.toLowerCase().includes("lodging after"))) lodgHeaders.push("Lodging After");
   if (names.some(n => n.toLowerCase().includes("exact dates of arrival/departure for lodging") || n.toLowerCase().includes("exact lodging dates"))) lodgHeaders.push("Exact Lodging Dates");
@@ -1169,6 +2041,8 @@ function setupLodgingSheet(ss, selectedFieldNames) {
     const h = allHeaders[i - 1];
     if (h === "Gender" || h === "Age" || h === "Grade" || h === "Age Group" || h === "Status") {
       lodgingSheet.setColumnWidth(i, 110);
+    } else if (h === "Arrival Date" || h === "Departure Date") {
+      lodgingSheet.setColumnWidth(i, 120);
     } else if (h === "Room Assignment" || h === "Sleep Preferences & Habits" || h === "Email") {
       lodgingSheet.setColumnWidth(i, 210);
     } else {
@@ -1180,6 +2054,14 @@ function setupLodgingSheet(ss, selectedFieldNames) {
     const phoneColIdx = allHeaders.indexOf("Phone") + 1;
     if (phoneColIdx > 0) {
       lodgingSheet.getRange(2, phoneColIdx, lodgingSheet.getMaxRows() - 1, 1).setNumberFormat("@");
+    }
+    const arrDateColIdx = allHeaders.indexOf("Arrival Date") + 1;
+    if (arrDateColIdx > 0) {
+      lodgingSheet.getRange(2, arrDateColIdx, lodgingSheet.getMaxRows() - 1, 1).setNumberFormat("m/d/yyyy");
+    }
+    const depDateColIdx = allHeaders.indexOf("Departure Date") + 1;
+    if (depDateColIdx > 0) {
+      lodgingSheet.getRange(2, depDateColIdx, lodgingSheet.getMaxRows() - 1, 1).setNumberFormat("m/d/yyyy");
     }
   }
 
@@ -1248,12 +2130,11 @@ function setupLodgingSheet(ss, selectedFieldNames) {
  * Helper formulas for the Printable Check-In sheet so row sorting preserves live links to Lodging and Logistics.
  */
 function getCheckInRoomLookupFormula() {
-  const bedSpotMatch = `IFERROR(MATCH("Bed / Spot", Lodging!$1:$1, 0), IFERROR(MATCH("Bed*Spot*", Lodging!$1:$1, 0), MATCH("Bed*", Lodging!$1:$1, 0)))`;
-  return `=IF(INDIRECT("RC[-3]", FALSE)="", "", IFERROR(INDEX(FILTER(IF(INDEX(Lodging!$A$2:$ZZ, 0, MATCH("Room Assignment", Lodging!$1:$1, 0))<>"", INDEX(Lodging!$A$2:$ZZ, 0, MATCH("Room Assignment", Lodging!$1:$1, 0)) & IF(IFERROR(INDEX(Lodging!$A$2:$ZZ, 0, ${bedSpotMatch}), "")<>"", " (" & IFERROR(INDEX(Lodging!$A$2:$ZZ, 0, ${bedSpotMatch}), "") & ")", ""), "⚠️ Unassigned (Needs Room)"), LOWER(TRIM(Lodging!$A$2:$A))=LOWER(TRIM(INDIRECT("RC[-3]", FALSE))), LOWER(TRIM(Lodging!$B$2:$B))=LOWER(TRIM(INDIRECT("RC[-4]", FALSE))), IFERROR(INDEX(Lodging!$A$2:$ZZ, 0, MATCH("Status", Lodging!$1:$1, 0)), "")<>"CANCELLED", IFERROR(INDEX(Lodging!$A$2:$ZZ, 0, MATCH("Status", Lodging!$1:$1, 0)), "")<>"WAITLISTED"), 1), "Self / Hotel"))`;
+  return `=IF(INDIRECT("RC[3]", FALSE)="", "", IFERROR(INDEX(FILTER(IF(Lodging!$N$2:$N<>"", Lodging!$N$2:$N & IF(Lodging!$P$2:$P<>"", " (" & Lodging!$P$2:$P & ")", ""), "⚠️ Unassigned (Needs Room)"), LOWER(TRIM(Lodging!$A$2:$A))=LOWER(TRIM(INDIRECT("RC[4]", FALSE))), LOWER(TRIM(Lodging!$B$2:$B))=LOWER(TRIM(INDIRECT("RC[3]", FALSE))), Lodging!$M$2:$M<>"CANCELLED", Lodging!$M$2:$M<>"WAITLISTED"), 1), "Self / Hotel"))`;
 }
 
 function getCheckInGroupLookupFormula() {
-  return `=IF(INDIRECT("RC[-4]", FALSE)="", "", IFERROR(INDEX(FILTER(INDEX(Logistics!$A$2:$ZZ, 0, MATCH("Group/Team", Logistics!$1:$1, 0)), LOWER(TRIM(Logistics!$A$2:$A))=LOWER(TRIM(INDIRECT("RC[-4]", FALSE))), LOWER(TRIM(Logistics!$B$2:$B))=LOWER(TRIM(INDIRECT("RC[-5]", FALSE)))), 1), ""))`;
+  return `=IF(INDIRECT("RC[2]", FALSE)="", "", IFERROR(INDEX(FILTER(INDEX(Logistics!$A$2:$ZZ, 0, MATCH("Group/Team", Logistics!$1:$1, 0)), LOWER(TRIM(Logistics!$A$2:$A))=LOWER(TRIM(INDIRECT("RC[3]", FALSE))), LOWER(TRIM(Logistics!$B$2:$B))=LOWER(TRIM(INDIRECT("RC[2]", FALSE)))), 1), ""))`;
 }
 
 /**
@@ -1485,20 +2366,20 @@ function logRegistrationChanges(ss, changeEntries) {
   const ts = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "MM/dd/yyyy h:mm a");
   const cbRule = SpreadsheetApp.newDataValidation().requireCheckbox().build();
 
-  const rows = changeEntries.map(entry => [
-    false,
-    ts,
-    entry.participantName || "",
-    entry.email || "",
-    entry.category || "Registration Update",
-    entry.summary || "",
-    entry.impactedAssignment || "None assigned yet",
-    ""
-  ]);
-
-  const startRow = changeSheet.getLastRow() + 1;
-  changeSheet.getRange(startRow, 1, rows.length, rows[0].length).setValues(rows);
-  changeSheet.getRange(startRow, 1, rows.length, 1).setDataValidation(cbRule).setHorizontalAlignment("center");
+  for (const entry of changeEntries) {
+    changeSheet.appendRow([
+      false,
+      ts,
+      entry.participantName || "",
+      entry.email || "",
+      entry.category || "Registration Update",
+      entry.summary || "",
+      entry.impactedAssignment || "None assigned yet",
+      ""
+    ]);
+    const lastRow = changeSheet.getLastRow();
+    changeSheet.getRange(lastRow, 1).setDataValidation(cbRule).setHorizontalAlignment("center");
+  }
 }
 
 /**
@@ -1598,9 +2479,9 @@ function setupRoomInventorySheet(ss, lodgingSheet, preserveExistingRooms) {
   const formulas = [];
   for (let r = 2; r <= formulaRowsCount + 1; r++) {
     const keyFormula = `=IF(B${r}="", "", IF(A${r}="", B${r}, A${r} & " - " & B${r}))`;
-    const countFormula = `=IF(F${r}="", "", COUNTIFS(Lodging!$${roomColLetter}$2:$${roomColLetter}, F${r}, Lodging!$${statusColLetter}$2:$${statusColLetter}, "<>CANCELLED", Lodging!$${statusColLetter}$2:$${statusColLetter}, "<>WAITLISTED"))`;
+    const countFormula = `=IF(F${r}="", "", COUNTIFS(Lodging!$${roomColLetter}$2:$${roomColLetter}, F${r}, Lodging!$${statusColLetter}$2:$${statusColLetter}, "<>CANCELLED"))`;
     const remFormula = `=IF(F${r}="", "", IF(D${r}="", "", D${r} - G${r}))`;
-    const rosterFormula = `=IF(F${r}="", "", IFERROR(TEXTJOIN(", ", TRUE, FILTER(Lodging!$A$2:$A & " " & Lodging!$B$2:$B, Lodging!$${roomColLetter}$2:$${roomColLetter} = F${r}, Lodging!$${statusColLetter}$2:$${statusColLetter} <> "CANCELLED", Lodging!$${statusColLetter}$2:$${statusColLetter} <> "WAITLISTED")), ""))`;
+    const rosterFormula = `=IF(F${r}="", "", IFERROR(TEXTJOIN(", ", TRUE, FILTER(Lodging!$A$2:$A & " " & Lodging!$B$2:$B, Lodging!$${roomColLetter}$2:$${roomColLetter} = F${r}, Lodging!$${statusColLetter}$2:$${statusColLetter} <> "CANCELLED")), ""))`;
     formulas.push([keyFormula, countFormula, remFormula, rosterFormula]);
   }
   roomSheet.getRange(2, 6, formulas.length, 4).setFormulas(formulas);
@@ -1669,33 +2550,31 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
   summarySheet.getRange("A1").setValue("Event Summary Dashboard").setFontWeight("bold").setFontSize(14);
   
   const sumData = [];
-  const respSheet = findResponsesSheet(ss);
-  const respSheetName = respSheet ? respSheet.getName() : "Form Responses 1";
-  const rSheet = "'" + respSheetName.replace(/'/g, "''") + "'";
 
   // Helper for single match with resilient bilingual header fallback
   const cCountIfs = (name, val, zhHeader) => {
      const headerMatch = zhHeader
-       ? `IFERROR(MATCH("${name}*", ${rSheet}!1:1, 0), MATCH("*${zhHeader}*", ${rSheet}!1:1, 0))`
-       : `MATCH("${name}*", ${rSheet}!1:1, 0)`;
-     return `=IFERROR(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "${val}"), 0)`;
+       ? `IFERROR(MATCH("${name}*", 'Form Responses 1'!1:1, 0), MATCH("*${zhHeader}*", 'Form Responses 1'!1:1, 0))`
+       : `MATCH("${name}*", 'Form Responses 1'!1:1, 0)`;
+     return `=IFERROR(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "${val}"), 0)`;
   };
 
   // Helper for wildcard arrival/departure matching with priority for details header
   const cTravelMatch = (type, mode, zhMode) => {
      const zhHeader = type === 'Arrival' ? '抵達*' : '出發*';
-     const headerMatch = `IFERROR(MATCH("${type} Details*", ${rSheet}!1:1, 0), IFERROR(MATCH("${type}*", ${rSheet}!1:1, 0), IFERROR(MATCH("${zhHeader}", ${rSheet}!1:1, 0), MATCH("*${type}*", ${rSheet}!1:1, 0))))`;
-     const enFormula = `COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "*${mode}*")`;
-     const fallback = `COUNTIF(${rSheet}!1:1000, "*${type === 'Arrival' ? 'arriving' : 'departing'} by ${mode}*")`;
+     const headerMatch = `IFERROR(MATCH("${type} Details*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("${type}*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("${zhHeader}", 'Form Responses 1'!1:1, 0), MATCH("*${type}*", 'Form Responses 1'!1:1, 0))))`;
+     const enFormula = `COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "*${mode}*")`;
+     const fallback = `COUNTIF('Form Responses 1'!1:1000, "*${type === 'Arrival' ? 'arriving' : 'departing'} by ${mode}*")`;
      if (zhMode) {
-       return `=IFERROR(IF(${enFormula} > 0, ${enFormula}, IFERROR(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "*${zhMode}*"), ${fallback})), ${fallback})`;
+       return `=IFERROR(IF(${enFormula} > 0, ${enFormula}, IFERROR(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "*${zhMode}*"), ${fallback})), ${fallback})`;
      }
      return `=IFERROR(${enFormula}, ${fallback})`;
   };
 
-  const totalFormula = respSheetName === "Participants" 
+  const hasParticipants = !!ss.getSheetByName("Participants");
+  const totalFormula = hasParticipants 
     ? `="Total: " & IF(Participants!A2="No responses yet", 0, COUNTA(Participants!A2:A))`
-    : `="Total: " & COUNTA(${rSheet}!A2:A)`;
+    : `="Total: " & COUNTA('Form Responses 1'!A2:A)`;
 
   sumData.push(["Total Registrants", totalFormula, "", ""]);
   if (ss.getSheetByName("Change Log")) {
@@ -1727,27 +2606,42 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
   }
 
   const cLodgingMatch = (mode) => {
-     const standardHeader = `IFERROR(MATCH("I will be staying*", ${rSheet}!1:1, 0), IFERROR(MATCH("*staying*church*", ${rSheet}!1:1, 0), IFERROR(MATCH("*我將住在主辦教會*", ${rSheet}!1:1, 0), MATCH("*住在教會*", ${rSheet}!1:1, 0))))`;
-     const legacyHeader = `IFERROR(MATCH("Lodging Arrangement*", ${rSheet}!1:1, 0), IFERROR(MATCH("Lodging*", ${rSheet}!1:1, 0), MATCH("*住宿安排*", ${rSheet}!1:1, 0)))`;
+     const standardHeader = `IFERROR(MATCH("I will be staying*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*staying*church*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*我將住在主辦教會*", 'Form Responses 1'!1:1, 0), MATCH("*住在教會*", 'Form Responses 1'!1:1, 0))))`;
+     const legacyHeader = `IFERROR(MATCH("Lodging Arrangement*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("Lodging*", 'Form Responses 1'!1:1, 0), MATCH("*住宿安排*", 'Form Responses 1'!1:1, 0)))`;
      if (mode === "Yes") {
        if (ss.getSheetByName("Lodging")) {
          return `=IFERROR(COUNTIFS(Lodging!A2:A, "<>", INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0)), "<>CANCELLED", INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0)), "<>WAITLISTED"), 0)`;
        }
-       return `=IFERROR(IFERROR(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${standardHeader}), "Yes*"), 0) + IFERROR(IF(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*host church*") > 0, COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*host church*"), COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*主辦教會*")), 0), 0)`;
+       return `=IFERROR(IFERROR(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${standardHeader}), "Yes*"), 0) + IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*host church*") > 0, COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*host church*"), COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*主辦教會*")), 0), 0)`;
      } else {
        if (ss.getSheetByName("Logistics")) {
          const stayCol = `INDEX(Logistics!A2:ZZ, 0, MATCH("Staying at Host Church?", Logistics!1:1, 0))`;
          return `=IFERROR(COUNTIF(${stayCol}, "No*") + COUNTIF(${stayCol}, "*self*") + COUNTIF(${stayCol}, "*自行安排*"), 0)`;
        }
-       return `=IFERROR(IFERROR(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${standardHeader}), "No*"), 0) + IFERROR(IF(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*self*") > 0, COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*self*"), COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${legacyHeader}), "*自行安排*")), 0), 0)`;
+       return `=IFERROR(IFERROR(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${standardHeader}), "No*"), 0) + IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*self*") > 0, COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*self*"), COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${legacyHeader}), "*自行安排*")), 0), 0)`;
      }
   };
 
   const cLodgingPrePostMatch = (type) => {
      const enKey = type === "before" ? "I need lodging before" : "I need lodging after";
      const zhKey = type === "before" ? "*活動前需要住宿*" : "*活動後需要住宿*";
-     const headerMatch = `IFERROR(MATCH("${enKey}*", ${rSheet}!1:1, 0), MATCH("${zhKey}", ${rSheet}!1:1, 0))`;
-     return `=IFERROR(IF(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Yes*") > 0, COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Yes*"), COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "*是*")), 0)`;
+     const headerMatch = `IFERROR(MATCH("${enKey}*", 'Form Responses 1'!1:1, 0), MATCH("${zhKey}", 'Form Responses 1'!1:1, 0))`;
+     return `=IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Yes*") > 0, COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Yes*"), COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "*是*")), 0)`;
+  };
+
+  const cSleepingBagMatch = (mode) => {
+     const sbHeader = `IFERROR(MATCH("Sleeping Bag*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Pillow*", 'Form Responses 1'!1:1, 0), MATCH("*睡袋*", 'Form Responses 1'!1:1, 0)))`;
+     const enPattern = mode === "own" ? "*bring my own*" : "*borrow*";
+     const zhPattern = mode === "own" ? "*自備*" : "*借*";
+     const formFallback = `IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A2:ZZ, 0, ${sbHeader}), "${enPattern}") > 0, COUNTIF(INDEX('Form Responses 1'!A2:ZZ, 0, ${sbHeader}), "${enPattern}"), COUNTIF(INDEX('Form Responses 1'!A2:ZZ, 0, ${sbHeader}), "${zhPattern}")), 0)`;
+     if (ss.getSheetByName("Lodging")) {
+       const lodgStatusCol = `INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0))`;
+       const lodgSbCol = `INDEX(Lodging!A2:ZZ, 0, MATCH("Sleeping Bag/Pillow", Lodging!1:1, 0))`;
+       const enCount = `COUNTIFS(Lodging!A2:A, "<>", ${lodgStatusCol}, "<>CANCELLED", ${lodgStatusCol}, "<>WAITLISTED", ${lodgSbCol}, "${enPattern}")`;
+       const zhCount = `COUNTIFS(Lodging!A2:A, "<>", ${lodgStatusCol}, "<>CANCELLED", ${lodgStatusCol}, "<>WAITLISTED", ${lodgSbCol}, "${zhPattern}")`;
+       return `=IFERROR(IF(${enCount} > 0, ${enCount}, ${zhCount}), ${formFallback})`;
+     }
+     return `=${formFallback}`;
   };
 
   const hasStaying = names.some(isStayingAtChurchField);
@@ -1759,7 +2653,11 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
     const l = String(n).toLowerCase();
     return l.includes("lodging after") || l.includes("活動後需要住宿");
   });
-  const hasAnyLodging = hasStaying || hasPreLodging || hasPostLodging || ss.getSheetByName("Lodging") || ss.getSheetByName("Room Inventory");
+  const hasSleepingBag = !selectedFieldNames || selectedFieldNames.length === 0 || names.some(n => {
+    const l = String(n).toLowerCase();
+    return l.includes("sleeping bag") || l.includes("pillow") || l.includes("睡袋") || l.includes("枕頭");
+  });
+  const hasAnyLodging = hasStaying || hasPreLodging || hasPostLodging || hasSleepingBag || ss.getSheetByName("Lodging") || ss.getSheetByName("Room Inventory");
 
   if (hasAnyLodging) {
     sumData.push(["Lodging Needs & Room Capacity", "", "", ""]);
@@ -1782,6 +2680,10 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
       sumData.push(["Awaiting Room Assignment (Unassigned on Lodging)", `=IFERROR(COUNTIFS(Lodging!A2:A, "<>", INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0)), "<>CANCELLED", INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0)), "<>WAITLISTED", INDEX(Lodging!A2:ZZ, 0, MATCH("Room Assignment", Lodging!1:1, 0)), ""), 0)`, "", ""]);
     }
     sumData.push(["Remaining Room Capacity", `=IFERROR(SUM('Room Inventory'!H2:H), 0)`, "", ""]);
+    if (hasSleepingBag) {
+      sumData.push(["Sleeping Bag/Pillow — Bringing Own", cSleepingBagMatch("own"), "", ""]);
+      sumData.push(["Sleeping Bag/Pillow — Borrowing from Host Church", cSleepingBagMatch("borrow"), "", ""]);
+    }
     sumData.push(["", "", "", ""]);
   }
 
@@ -1795,9 +2697,9 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
     sumData.push(["Dietary & Medical", "", "", ""]);
     const cNeedsMatch = (matcher, zhMatcher) => {
         const headerMatch = zhMatcher 
-          ? `IFERROR(MATCH("${matcher}*", ${rSheet}!1:1, 0), MATCH("*${zhMatcher}*", ${rSheet}!1:1, 0))`
-          : `MATCH("${matcher}*", ${rSheet}!1:1, 0)`;
-        const idx = `INDEX(${rSheet}!A2:ZZ, 0, ${headerMatch})`;
+          ? `IFERROR(MATCH("${matcher}*", 'Form Responses 1'!1:1, 0), MATCH("*${zhMatcher}*", 'Form Responses 1'!1:1, 0))`
+          : `MATCH("${matcher}*", 'Form Responses 1'!1:1, 0)`;
+        const idx = `INDEX('Form Responses 1'!A2:ZZ, 0, ${headerMatch})`;
         return `=IFERROR(COUNTIFS(${idx}, "<>", ${idx}, "<>None", ${idx}, "<>None ", ${idx}, "<> None", ${idx}, "<>No", ${idx}, "<>N/A", ${idx}, "<>NA", ${idx}, "<>None.", ${idx}, "<>Thank you!", ${idx}, "<>Thank you", ${idx}, "<>*don*t need lodging*", ${idx}, "<>無", ${idx}, "<>没有", ${idx}, "<>無特殊需求"), 0)`;
     };
     sumData.push(["Has Food/Medicine Restrictions", cNeedsMatch("Food/Medicine", "飲食/藥物"), "", ""]);
@@ -1808,11 +2710,11 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
   // Demographics with strict prefix matching to prevent Female matching Male
   sumData.push(["Demographics", "", "", ""]);
   const cGenderCount = (gender) => {
-     const headerMatch = `IFERROR(MATCH("Gender*", ${rSheet}!1:1, 0), IFERROR(MATCH("*Gender*", ${rSheet}!1:1, 0), MATCH("*性別*", ${rSheet}!1:1, 0)))`;
+     const headerMatch = `IFERROR(MATCH("Gender*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Gender*", 'Form Responses 1'!1:1, 0), MATCH("*性別*", 'Form Responses 1'!1:1, 0)))`;
      if (gender === "Male") {
-        return `=IFERROR(IF(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Male*") > 0, COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Male*"), COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "*男*")), 0)`;
+        return `=IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Male*") > 0, COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Male*"), COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "*男*")), 0)`;
      } else {
-        return `=IFERROR(IF(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Female*") > 0, COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "Female*"), COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${headerMatch}), "*女*")), 0)`;
+        return `=IFERROR(IF(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Female*") > 0, COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "Female*"), COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${headerMatch}), "*女*")), 0)`;
      }
   };
   sumData.push(["Males", cGenderCount("Male"), "", ""]);
@@ -1821,10 +2723,13 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
   if (names.some(n => n.includes("My current age group") || n.toLowerCase().includes("age group") || n.includes("年齡組別"))) {
       sumData.push(["", "", "", ""]);
       sumData.push(["Age Groups", "", "", ""]);
-      const ageGroups = ['12-14', '15-18', '19-25', '26-35', '36-50', '51+'];
+      const isYouthAgeGroup = names.some(n => n === "Age Group") && !names.some(n => n.includes("My current age group"));
+      const ageGroups = isYouthAgeGroup
+        ? ['J2', 'College', 'Post-College and Above']
+        : ['12-14', '15-18', '19-25', '26-35', '36-50', '51+'];
+      const agHeader = `IFERROR(MATCH("My current age group*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Age Group*", 'Form Responses 1'!1:1, 0), MATCH("*年齡組別*", 'Form Responses 1'!1:1, 0)))`;
       ageGroups.forEach(ag => {
-         const agHeader = `IFERROR(MATCH("My current age group*", ${rSheet}!1:1, 0), IFERROR(MATCH("*Age Group*", ${rSheet}!1:1, 0), MATCH("*年齡組別*", ${rSheet}!1:1, 0)))`;
-         sumData.push([ag, `=IFERROR(COUNTIF(INDEX(${rSheet}!A:ZZ, 0, ${agHeader}), "${ag}*"), 0)`, "", ""]);
+         sumData.push([ag, `=IFERROR(COUNTIF(INDEX('Form Responses 1'!A:ZZ, 0, ${agHeader}), "${ag}*"), 0)`, "", ""]);
       });
   }
 
@@ -1845,12 +2750,12 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
        { label: 'Snorer', en: '*Snorer*', zh: '*打呼*' }
     ];
     
-    const sleepHeader = `IFERROR(MATCH("Sleep Preferences*", ${rSheet}!1:1, 0), IFERROR(MATCH("*Sleep Preferences*", ${rSheet}!1:1, 0), IFERROR(MATCH("*睡眠偏好*", ${rSheet}!1:1, 0), MATCH("*睡眠習慣*", ${rSheet}!1:1, 0))))`;
-    const genderHeader = `IFERROR(MATCH("Gender*", ${rSheet}!1:1, 0), IFERROR(MATCH("*Gender*", ${rSheet}!1:1, 0), MATCH("*性別*", ${rSheet}!1:1, 0)))`;
+    const sleepHeader = `IFERROR(MATCH("Sleep Preferences*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Sleep Preferences*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*睡眠偏好*", 'Form Responses 1'!1:1, 0), MATCH("*睡眠習慣*", 'Form Responses 1'!1:1, 0))))`;
+    const genderHeader = `IFERROR(MATCH("Gender*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Gender*", 'Form Responses 1'!1:1, 0), MATCH("*性別*", 'Form Responses 1'!1:1, 0)))`;
 
     const prefCountIfs = (def, gender) => {
-       const sleepCol = `INDEX(${rSheet}!A:ZZ, 0, ${sleepHeader})`;
-       const genderCol = `INDEX(${rSheet}!A:ZZ, 0, ${genderHeader})`;
+       const sleepCol = `INDEX('Form Responses 1'!A:ZZ, 0, ${sleepHeader})`;
+       const genderCol = `INDEX('Form Responses 1'!A:ZZ, 0, ${genderHeader})`;
        const gValEng = gender === "Male" ? "Male*" : "Female*";
        const gValZh = gender === "Male" ? "*男*" : "*女*";
        
@@ -1905,7 +2810,353 @@ function setupSummaryDashboard(ss, selectedFieldNames) {
      }
   }
 
+  // Dynamic Right-Hand Per-Day Breakdown Panels (Cols F+)
+  const hasArrivalDate = !selectedFieldNames || selectedFieldNames.length === 0 || names.some(n => {
+    const l = String(n).toLowerCase();
+    return l.includes("arrival date") || l.includes("抵達日期");
+  });
+  const hasDepartureDate = !selectedFieldNames || selectedFieldNames.length === 0 || names.some(n => {
+    const l = String(n).toLowerCase();
+    return l.includes("departure date") || l.includes("出發日期");
+  });
+
+  const arrDateHeader = `IFERROR(MATCH("Arrival Date*", 'Form Responses 1'!1:1, 0), MATCH("*抵達日期*", 'Form Responses 1'!1:1, 0))`;
+  const depDateHeader = `IFERROR(MATCH("Departure Date*", 'Form Responses 1'!1:1, 0), MATCH("*出發日期*", 'Form Responses 1'!1:1, 0))`;
+  const preHeader = `IFERROR(MATCH("I need lodging before*", 'Form Responses 1'!1:1, 0), MATCH("*活動前需要住宿*", 'Form Responses 1'!1:1, 0))`;
+  const postHeader = `IFERROR(MATCH("I need lodging after*", 'Form Responses 1'!1:1, 0), MATCH("*活動後需要住宿*", 'Form Responses 1'!1:1, 0))`;
+  const genHeader = `IFERROR(MATCH("Gender*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Gender*", 'Form Responses 1'!1:1, 0), MATCH("*性別*", 'Form Responses 1'!1:1, 0)))`;
+  const arrDetHeader = `IFERROR(MATCH("Arrival Details*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("Arrival*", 'Form Responses 1'!1:1, 0), MATCH("抵達*", 'Form Responses 1'!1:1, 0)))`;
+  const depDetHeader = `IFERROR(MATCH("Departure Details*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("Departure*", 'Form Responses 1'!1:1, 0), MATCH("出發*", 'Form Responses 1'!1:1, 0)))`;
+
+  let nextCol = 6; // Start at Column F (leaves Col E as spacer)
+  summarySheet.setColumnWidth(5, 30);
+
+  const renderDailyPanel = (title, bannerBg, headerBg, headerFg, headers, colWidths, formula) => {
+    const width = headers.length;
+    const neededCols = nextCol + width;
+    const maxCols = summarySheet.getMaxColumns();
+    if (maxCols < neededCols) {
+      summarySheet.insertColumnsAfter(maxCols, neededCols - maxCols);
+    }
+    summarySheet.getRange(3, nextCol, 1, width).merge().setValue(title)
+      .setFontWeight("bold").setBackground(bannerBg).setFontColor("#ffffff").setHorizontalAlignment("center");
+    summarySheet.getRange(4, nextCol, 1, width).setValues([headers])
+      .setFontWeight("bold").setBackground(headerBg).setFontColor(headerFg).setHorizontalAlignment("center");
+    summarySheet.getRange(5, nextCol).setFormula(formula);
+    summarySheet.getRange(5, nextCol, 96, 1).setNumberFormat("m/d/yyyy (ddd)");
+    if (width > 1) {
+      summarySheet.getRange(5, nextCol + 1, 96, width - 1).setHorizontalAlignment("center");
+    }
+    colWidths.forEach((w, idx) => summarySheet.setColumnWidth(nextCol + idx, w));
+    summarySheet.setColumnWidth(nextCol + width, 30);
+    nextCol += width + 1;
+  };
+
+  if (hasPreLodging && hasArrivalDate) {
+    const preLodgingFormula = `=IFERROR(LET(` +
+      `tsCol, 'Form Responses 1'!A2:A, ` +
+      `arrCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${arrDateHeader}), ` +
+      `preCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${preHeader}), ` +
+      `genCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${genHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `arrNorm, ARRAYFORMULA(IF(ISNUMBER(arrCol), INT(arrCol), TRIM(arrCol & ""))), ` +
+      `isNumArr, ARRAYFORMULA(ISNUMBER(arrNorm)), ` +
+      `isPre, ARRAYFORMULA((tsCol<>"") * REGEXMATCH(preCol & "", "(?i)^yes|是")), ` +
+      `isMale, ARRAYFORMULA(REGEXMATCH(genCol & "", "(?i)^male|男")), ` +
+      `isFemale, ARRAYFORMULA(REGEXMATCH(genCol & "", "(?i)^female|女")), ` +
+      `dates, IFERROR(SORT(UNIQUE(FILTER(arrNorm, isPre, isNumArr))), ""), ` +
+      `hasDates, INDEX(dates, 1)<>"", ` +
+      `datedRows, IF(hasDates, BYROW(dates, LAMBDA(d, HSTACK(d, SUMPRODUCT(isNumArr*(arrNorm=d)*isPre*isMale), SUMPRODUCT(isNumArr*(arrNorm=d)*isPre*isFemale), SUMPRODUCT(isNumArr*(arrNorm=d)*isPre), SUMPRODUCT(isNumArr*(arrNorm<=d)*isPre)))), ""), ` +
+      `undatedCnt, SUMPRODUCT((NOT(isNumArr))*isPre), ` +
+      `undatedRow, HSTACK("Date Not Specified", SUMPRODUCT((NOT(isNumArr))*isPre*isMale), SUMPRODUCT((NOT(isNumArr))*isPre*isFemale), undatedCnt, ""), ` +
+      `IF(hasDates, IF(undatedCnt>0, VSTACK(datedRows, undatedRow), datedRows), IF(undatedCnt>0, undatedRow, {"No pre-event lodging", 0, 0, 0, 0}))` +
+    `), {"No pre-event lodging", 0, 0, 0, 0})`;
+
+    renderDailyPanel(
+      "Pre-Event Lodging by Arrival Date",
+      "#4a86e8", "#e8f0fe", "#1a73e8",
+      ["Arrival Date", "Males", "Females", "Arriving", "Cumul. Beds"],
+      [145, 70, 75, 75, 95],
+      preLodgingFormula
+    );
+  }
+
+  if (hasPostLodging && hasDepartureDate) {
+    const postLodgingFormula = `=IFERROR(LET(` +
+      `tsCol, 'Form Responses 1'!A2:A, ` +
+      `depCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${depDateHeader}), ` +
+      `postCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${postHeader}), ` +
+      `genCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${genHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `depNorm, ARRAYFORMULA(IF(ISNUMBER(depCol), INT(depCol), TRIM(depCol & ""))), ` +
+      `isNumDep, ARRAYFORMULA(ISNUMBER(depNorm)), ` +
+      `isPost, ARRAYFORMULA((tsCol<>"") * REGEXMATCH(postCol & "", "(?i)^yes|是")), ` +
+      `isMale, ARRAYFORMULA(REGEXMATCH(genCol & "", "(?i)^male|男")), ` +
+      `isFemale, ARRAYFORMULA(REGEXMATCH(genCol & "", "(?i)^female|女")), ` +
+      `dates, IFERROR(SORT(UNIQUE(FILTER(depNorm, isPost, isNumDep))), ""), ` +
+      `hasDates, INDEX(dates, 1)<>"", ` +
+      `datedRows, IF(hasDates, BYROW(dates, LAMBDA(d, HSTACK(d, SUMPRODUCT(isNumDep*(depNorm=d)*isPost*isMale), SUMPRODUCT(isNumDep*(depNorm=d)*isPost*isFemale), SUMPRODUCT(isNumDep*(depNorm=d)*isPost), SUMPRODUCT(isNumDep*(depNorm>d)*isPost)))), ""), ` +
+      `undatedCnt, SUMPRODUCT((NOT(isNumDep))*isPost), ` +
+      `undatedRow, HSTACK("Date Not Specified", SUMPRODUCT((NOT(isNumDep))*isPost*isMale), SUMPRODUCT((NOT(isNumDep))*isPost*isFemale), undatedCnt, ""), ` +
+      `IF(hasDates, IF(undatedCnt>0, VSTACK(datedRows, undatedRow), datedRows), IF(undatedCnt>0, undatedRow, {"No post-event lodging", 0, 0, 0, 0}))` +
+    `), {"No post-event lodging", 0, 0, 0, 0})`;
+
+    renderDailyPanel(
+      "Post-Event Lodging by Departure Date",
+      "#4a86e8", "#e8f0fe", "#1a73e8",
+      ["Departure Date", "Males", "Females", "Departing", "Beds That Night"],
+      [145, 70, 75, 80, 110],
+      postLodgingFormula
+    );
+  }
+
+  if (hasArrivalDate) {
+    const dailyArrivalFormula = `=IFERROR(LET(` +
+      `tsCol, 'Form Responses 1'!A2:A, ` +
+      `arrCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${arrDateHeader}), ` +
+      `detCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${arrDetHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `arrNorm, ARRAYFORMULA(IF(ISNUMBER(arrCol), INT(arrCol), TRIM(arrCol & ""))), ` +
+      `isNumArr, ARRAYFORMULA(ISNUMBER(arrNorm)), ` +
+      `isActive, ARRAYFORMULA(tsCol<>""), ` +
+      `needsPickup, ARRAYFORMULA(REGEXMATCH(detCol & "", "(?i)flight|train|bus|飛機|火車|巴士")), ` +
+      `dates, IFERROR(SORT(UNIQUE(FILTER(arrNorm, isActive, isNumArr))), ""), ` +
+      `hasDates, INDEX(dates, 1)<>"", ` +
+      `IF(hasDates, BYROW(dates, LAMBDA(d, HSTACK(d, SUMPRODUCT(isNumArr*(arrNorm=d)*isActive), SUMPRODUCT(isNumArr*(arrNorm=d)*isActive*needsPickup)))), {"No arrival dates yet", 0, 0})` +
+    `), {"No arrival dates yet", 0, 0})`;
+
+    renderDailyPanel(
+      "Daily Arrival Volume",
+      "#34a853", "#e6f4ea", "#137333",
+      ["Arrival Date", "Total Arriving", "Need Pickup"],
+      [145, 95, 95],
+      dailyArrivalFormula
+    );
+  }
+
+  if (hasDepartureDate) {
+    const dailyDepartureFormula = `=IFERROR(LET(` +
+      `tsCol, 'Form Responses 1'!A2:A, ` +
+      `depCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${depDateHeader}), ` +
+      `detCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${depDetHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `depNorm, ARRAYFORMULA(IF(ISNUMBER(depCol), INT(depCol), TRIM(depCol & ""))), ` +
+      `isNumDep, ARRAYFORMULA(ISNUMBER(depNorm)), ` +
+      `isActive, ARRAYFORMULA(tsCol<>""), ` +
+      `needsDropoff, ARRAYFORMULA(REGEXMATCH(detCol & "", "(?i)flight|train|bus|飛機|火車|巴士")), ` +
+      `dates, IFERROR(SORT(UNIQUE(FILTER(depNorm, isActive, isNumDep))), ""), ` +
+      `hasDates, INDEX(dates, 1)<>"", ` +
+      `IF(hasDates, BYROW(dates, LAMBDA(d, HSTACK(d, SUMPRODUCT(isNumDep*(depNorm=d)*isActive), SUMPRODUCT(isNumDep*(depNorm=d)*isActive*needsDropoff)))), {"No departure dates yet", 0, 0})` +
+    `), {"No departure dates yet", 0, 0})`;
+
+    renderDailyPanel(
+      "Daily Departure Volume",
+      "#34a853", "#e6f4ea", "#137333",
+      ["Departure Date", "Total Departing", "Need Drop-Off"],
+      [145, 105, 100],
+      dailyDepartureFormula
+    );
+  }
+
   return summarySheet;
+}
+
+/**
+ * Sets up a formula-driven "Daily Lodging Schedule" nightly matrix tab.
+ * Lists active lodging participants (from Lodging tab if available, or Form Responses 1 as fallback)
+ * and marks "✓" for each night stayed (Arrival Date <= Night < Departure Date).
+ */
+function setupDailyLodgingScheduleSheet(ss, selectedFieldNames) {
+  const names = selectedFieldNames || [];
+  const hasArrivalDate = names.length === 0 || names.some(n => {
+    const l = String(n).toLowerCase();
+    return l.includes("arrival date") || l.includes("抵達日期");
+  });
+  const hasDepartureDate = names.length === 0 || names.some(n => {
+    const l = String(n).toLowerCase();
+    return l.includes("departure date") || l.includes("出發日期");
+  });
+  if (!hasArrivalDate || !hasDepartureDate) return null;
+
+  let schedSheet = ss.getSheetByName("Daily Lodging Schedule");
+  if (!schedSheet) {
+    schedSheet = ss.insertSheet("Daily Lodging Schedule");
+  } else {
+    schedSheet.clear();
+  }
+
+  const maxDateCols = 26; // H through AG
+  const totalCols = 7 + maxDateCols; // 33 columns
+  const currentMaxCols = schedSheet.getMaxColumns();
+  if (currentMaxCols < totalCols) {
+    schedSheet.insertColumnsAfter(currentMaxCols, totalCols - currentMaxCols);
+  }
+
+  const lodgingSheet = ss.getSheetByName("Lodging");
+  let useLodgingTab = false;
+  if (lodgingSheet && lodgingSheet.getLastColumn() > 0) {
+    const lodgHeaders = lodgingSheet.getRange(1, 1, 1, lodgingSheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+    useLodgingTab = lodgHeaders.includes("Arrival Date") && lodgHeaders.includes("Departure Date");
+  }
+
+  // Row 1: Title & Legend
+  schedSheet.getRange("A1").setValue("Daily Lodging Schedule (Nightly Roster)").setFontWeight("bold").setFontSize(14);
+  schedSheet.getRange("D1").setValue("✓ = Staying that night (Arrival Date ≤ Night < Departure Date)").setFontStyle("italic").setFontColor("#5f6368").setFontSize(10);
+
+  // Parse true event anchor dates from form headers (e.g. "I need lodging before the event (i.e. before 12/18/2026)")
+  let windowStart = null;
+  let windowEnd = null;
+  for (let i = 0; i < names.length; i++) {
+    const h = String(names[i]);
+    if (!windowStart) {
+      const mBefore = h.match(/before\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i);
+      if (mBefore) {
+        windowStart = new Date(Number(mBefore[3]), Number(mBefore[1]) - 1, Number(mBefore[2]) - 5);
+      }
+    }
+    if (!windowEnd) {
+      const mAfter = h.match(/after\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i);
+      if (mAfter) {
+        windowEnd = new Date(Number(mAfter[3]), Number(mAfter[1]) - 1, Number(mAfter[2]) + 5);
+      }
+    }
+  }
+
+  // Rows 2-3 (Cols A-B): Editable Schedule Window Controls (immune to participant typo dates)
+  schedSheet.getRange("A2").setValue("Schedule Start").setFontWeight("bold").setHorizontalAlignment("right");
+  schedSheet.getRange("A3").setValue("Schedule End").setFontWeight("bold").setHorizontalAlignment("right");
+  if (windowStart) {
+    schedSheet.getRange("B2").setValue(windowStart);
+  } else {
+    schedSheet.getRange("B2").setFormula(`=IFERROR(INT(MEDIAN(FILTER($F$6:$F, ISNUMBER($F$6:$F))))-5, "")`);
+  }
+  if (windowEnd) {
+    schedSheet.getRange("B3").setValue(windowEnd);
+  } else {
+    schedSheet.getRange("B3").setFormula(`=IFERROR(INT(MEDIAN(FILTER($G$6:$G, ISNUMBER($G$6:$G))))+5, "")`);
+  }
+  schedSheet.getRange("B2:B3")
+    .setBackground("#fff2cc").setFontWeight("bold").setHorizontalAlignment("center").setNumberFormat("m/d/yyyy")
+    .setNote("Editable date window for the nightly calendar (Cols H–AG). Auto-anchored to event dates so participant date typos don't shift the schedule.");
+
+  // Rows 2-4: Nightly Summary Counts
+  schedSheet.getRange("G2").setValue("Total Beds Needed").setFontWeight("bold").setHorizontalAlignment("right");
+  schedSheet.getRange("G3").setValue("Males").setFontWeight("bold").setHorizontalAlignment("right");
+  schedSheet.getRange("G4").setValue("Females").setFontWeight("bold").setHorizontalAlignment("right");
+
+  const totalRowFormulas = [];
+  const maleRowFormulas = [];
+  const femaleRowFormulas = [];
+  for (let c = 8; c <= totalCols; c++) {
+    const col = columnToLetter(c);
+    totalRowFormulas.push(`=IF(${col}$5="", "", COUNTIF(${col}$6:${col}, "✓"))`);
+    maleRowFormulas.push(`=IF(${col}$5="", "", IF(COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "Male*")>0, COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "Male*"), COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "*男*")))`);
+    femaleRowFormulas.push(`=IF(${col}$5="", "", IF(COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "Female*")>0, COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "Female*"), COUNTIFS(${col}$6:${col}, "✓", $B$6:$B, "*女*")))`);
+  }
+  schedSheet.getRange(2, 8, 1, maxDateCols).setFormulas([totalRowFormulas])
+    .setFontWeight("bold").setBackground("#e8f0fe").setFontColor("#1a73e8").setHorizontalAlignment("center");
+  schedSheet.getRange(3, 8, 1, maxDateCols).setFormulas([maleRowFormulas])
+    .setBackground("#f3f3f3").setHorizontalAlignment("center");
+  schedSheet.getRange(4, 8, 1, maxDateCols).setFormulas([femaleRowFormulas])
+    .setBackground("#f3f3f3").setHorizontalAlignment("center");
+
+  // Row 5: Headers (A5:G5 static, H5:AG5 dynamic date sequence)
+  const headers = [
+    "Name", "Gender", useLodgingTab ? "Room Assignment" : "Local Church",
+    "Lodging Before", "Lodging After", "Arrival Date", "Departure Date"
+  ];
+  schedSheet.getRange(5, 1, 1, 7).setValues([headers])
+    .setFontWeight("bold").setBackground("#4a86e8").setFontColor("#ffffff").setHorizontalAlignment("center").setVerticalAlignment("middle");
+
+  const dateSeqFormula = `=IFERROR(SEQUENCE(1, MIN(${maxDateCols}, MAX(1, INT($B$3) - INT($B$2) + 1)), INT($B$2), 1), "")`;
+  schedSheet.getRange(5, 8).setFormula(dateSeqFormula);
+  schedSheet.getRange(5, 8, 1, maxDateCols)
+    .setNumberFormat("m/d (ddd)").setWrap(true)
+    .setFontWeight("bold").setBackground("#4a86e8").setFontColor("#ffffff").setHorizontalAlignment("center").setVerticalAlignment("middle");
+  schedSheet.setRowHeight(5, 36);
+
+  // Row 6: Dynamic Participant Roster (A6:G) + Nightly Checkmark Matrix (H6:AG)
+  let rosterFormula = "";
+  if (useLodgingTab) {
+    rosterFormula = `=IFERROR(LET(` +
+      `fnCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("First Name", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `lnCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Last Name", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `genCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Gender", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `rmCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Room Assignment", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `preCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Lodging Before", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `postCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Lodging After", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `arrCol, INDEX(Lodging!A2:ZZ, 0, MATCH("Arrival Date", Lodging!1:1, 0)), ` +
+      `depCol, INDEX(Lodging!A2:ZZ, 0, MATCH("Departure Date", Lodging!1:1, 0)), ` +
+      `stCol, IFERROR(INDEX(Lodging!A2:ZZ, 0, MATCH("Status", Lodging!1:1, 0)), ARRAYFORMULA(IF(Lodging!A2:A="", "", ""))), ` +
+      `arrNorm, ARRAYFORMULA(IF(ISNUMBER(arrCol), INT(arrCol), IF(arrCol="", "", IFERROR(DATEVALUE(arrCol), arrCol)))), ` +
+      `depNorm, ARRAYFORMULA(IF(ISNUMBER(depCol), INT(depCol), IF(depCol="", "", IFERROR(DATEVALUE(depCol), depCol)))), ` +
+      `keep, ARRAYFORMULA((Lodging!A2:A<>"") * (stCol<>"CANCELLED") * (stCol<>"WAITLISTED")), ` +
+      `tbl, HSTACK(ARRAYFORMULA(TRIM(fnCol & " " & lnCol)), genCol, rmCol, preCol, postCol, arrNorm, depNorm), ` +
+      `SORT(FILTER(tbl, keep), 6, TRUE, 1, TRUE)` +
+    `), {"No active lodging participants yet", "", "", "", "", "", ""})`;
+  } else {
+    const genHeader = `IFERROR(MATCH("Gender*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Gender*", 'Form Responses 1'!1:1, 0), MATCH("*性別*", 'Form Responses 1'!1:1, 0)))`;
+    const churchHeader = `IFERROR(MATCH("Local Church*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*Fellowship*", 'Form Responses 1'!1:1, 0), MATCH("*教會*", 'Form Responses 1'!1:1, 0)))`;
+    const preHeader = `IFERROR(MATCH("I need lodging before*", 'Form Responses 1'!1:1, 0), MATCH("*活動前需要住宿*", 'Form Responses 1'!1:1, 0))`;
+    const postHeader = `IFERROR(MATCH("I need lodging after*", 'Form Responses 1'!1:1, 0), MATCH("*活動後需要住宿*", 'Form Responses 1'!1:1, 0))`;
+    const arrDateHeader = `IFERROR(MATCH("Arrival Date*", 'Form Responses 1'!1:1, 0), MATCH("*抵達日期*", 'Form Responses 1'!1:1, 0))`;
+    const depDateHeader = `IFERROR(MATCH("Departure Date*", 'Form Responses 1'!1:1, 0), MATCH("*出發日期*", 'Form Responses 1'!1:1, 0))`;
+    const stayHeader = `IFERROR(MATCH("I will be staying*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("*staying*church*", 'Form Responses 1'!1:1, 0), IFERROR(MATCH("Lodging Arrangement*", 'Form Responses 1'!1:1, 0), MATCH("*住在*教會*", 'Form Responses 1'!1:1, 0))))`;
+
+    rosterFormula = `=IFERROR(LET(` +
+      `tsCol, 'Form Responses 1'!A2:A, ` +
+      `fnCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, MATCH("First Name*", 'Form Responses 1'!1:1, 0)), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `lnCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, MATCH("Last Name*", 'Form Responses 1'!1:1, 0)), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `genCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${genHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `churchCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${churchHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `preCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${preHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `postCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${postHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `arrCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${arrDateHeader}), ` +
+      `depCol, INDEX('Form Responses 1'!A2:ZZ, 0, ${depDateHeader}), ` +
+      `esCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, MATCH("Email Status", 'Form Responses 1'!1:1, 0)), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `stayCol, IFERROR(INDEX('Form Responses 1'!A2:ZZ, 0, ${stayHeader}), ARRAYFORMULA(IF(tsCol="", "", ""))), ` +
+      `arrNorm, ARRAYFORMULA(IF(ISNUMBER(arrCol), INT(arrCol), IF(arrCol="", "", IFERROR(DATEVALUE(arrCol), arrCol)))), ` +
+      `depNorm, ARRAYFORMULA(IF(ISNUMBER(depCol), INT(depCol), IF(depCol="", "", IFERROR(DATEVALUE(depCol), depCol)))), ` +
+      `keep, ARRAYFORMULA((tsCol<>"") * (NOT(REGEXMATCH(esCol & "", "(?i)^(cancel|waitlist|reject)"))) * (NOT(REGEXMATCH(stayCol & "", "(?i)^no|self|自行安排")))), ` +
+      `tbl, HSTACK(ARRAYFORMULA(TRIM(fnCol & " " & lnCol)), genCol, churchCol, preCol, postCol, arrNorm, depNorm), ` +
+      `SORT(FILTER(tbl, keep), 6, TRUE, 1, TRUE)` +
+    `), {"No active lodging participants yet", "", "", "", "", "", ""})`;
+  }
+  schedSheet.getRange("A6").setFormula(rosterFormula);
+
+  const matrixFormula = `=IFERROR(ARRAYFORMULA(IF(($A$6:$A="")+(H$5:AG$5=""), "", IF(ISNUMBER($F$6:$F)*ISNUMBER($G$6:$G)*(INT(N($F$6:$F))<=H$5:AG$5)*(INT(N($G$6:$G))>H$5:AG$5), "✓", ""))), "")`;
+  schedSheet.getRange("H6").setFormula(matrixFormula);
+
+  // Formatting & Freezing
+  schedSheet.setFrozenRows(5);
+  schedSheet.setFrozenColumns(2);
+  const formatRows = Math.max(100, schedSheet.getMaxRows() - 5);
+  schedSheet.getRange(6, 6, formatRows, 2).setNumberFormat("m/d/yyyy").setHorizontalAlignment("center");
+  schedSheet.getRange(6, 2, formatRows, 1).setHorizontalAlignment("center");
+  schedSheet.getRange(6, 4, formatRows, 2).setHorizontalAlignment("center");
+  schedSheet.getRange(6, 8, formatRows, maxDateCols).setHorizontalAlignment("center");
+
+  const widths = [180, 80, 160, 105, 105, 105, 105];
+  widths.forEach((w, idx) => schedSheet.setColumnWidth(idx + 1, w));
+  for (let c = 8; c <= totalCols; c++) {
+    schedSheet.setColumnWidth(c, 62);
+  }
+
+  const matrixRange = schedSheet.getRange(6, 8, formatRows, maxDateCols);
+  const checkRule = SpreadsheetApp.newConditionalFormatRule()
+    .whenTextEqualTo("✓")
+    .setBackground("#e6f4ea")
+    .setFontColor("#137333")
+    .setBold(true)
+    .setRanges([matrixRange])
+    .build();
+  const dateRange = schedSheet.getRange(6, 6, formatRows, 2);
+  const typoRule = SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied(`=AND($A6<>"", ISNUMBER(F6), OR(INT(F6)<$B$2, INT(F6)>$B$3, AND(ISNUMBER($F6), ISNUMBER($G6), INT($G6)<INT($F6))))`)
+    .setBackground("#fce8e6")
+    .setFontColor("#c5221f")
+    .setBold(true)
+    .setRanges([dateRange])
+    .build();
+  schedSheet.setConditionalFormatRules([checkRule, typoRule]);
+
+  return schedSheet;
 }
 
 function setupAirportSummarySheet(ss, hasAirportFields) {
@@ -1915,21 +3166,17 @@ function setupAirportSummarySheet(ss, hasAirportFields) {
   airportSummarySheet.clear();
   airportSummarySheet.getRange("A1").setValue("Event Airport Summary").setFontWeight("bold").setFontSize(14);
   
-  const respSheet = findResponsesSheet(ss);
-  const respSheetName = respSheet ? respSheet.getName() : "Form Responses 1";
-  const rSheet = "'" + respSheetName.replace(/'/g, "''") + "'";
-
   airportSummarySheet.getRange("A3").setValue("Arrivals by Airport");
   airportSummarySheet.getRange("B3").setValue("Count");
   airportSummarySheet.getRange("A3:B3").setFontWeight("bold").setBackground("#4a86e8").setFontColor("white");
-  const arrCol = `MATCH("Arrival City/Airport*", ${rSheet}!1:1, 0)`;
-  airportSummarySheet.getRange("A4").setFormula(`=IFERROR(QUERY({${rSheet}!A2:ZZ}, "SELECT Col" & ${arrCol} & ", COUNT(Col" & ${arrCol} & ") WHERE Col" & ${arrCol} & " IS NOT NULL GROUP BY Col" & ${arrCol} & " ORDER BY COUNT(Col" & ${arrCol} & ") DESC LABEL COUNT(Col" & ${arrCol} & ") ''", 0), {"No arrivals data", ""})`);
+  const arrCol = `MATCH("Arrival City/Airport*", 'Form Responses 1'!1:1, 0)`;
+  airportSummarySheet.getRange("A4").setFormula(`=IFERROR(QUERY({'Form Responses 1'!A2:ZZ}, "SELECT Col" & ${arrCol} & ", COUNT(Col" & ${arrCol} & ") WHERE Col" & ${arrCol} & " IS NOT NULL GROUP BY Col" & ${arrCol} & " ORDER BY COUNT(Col" & ${arrCol} & ") DESC LABEL COUNT(Col" & ${arrCol} & ") ''", 0), {"No arrivals data", ""})`);
   
   airportSummarySheet.getRange("D3").setValue("Departures by Airport");
   airportSummarySheet.getRange("E3").setValue("Count");
   airportSummarySheet.getRange("D3:E3").setFontWeight("bold").setBackground("#4a86e8").setFontColor("white");
-  const depCol = `MATCH("Departure City/Airport*", ${rSheet}!1:1, 0)`;
-  airportSummarySheet.getRange("D4").setFormula(`=IFERROR(QUERY({${rSheet}!A2:ZZ}, "SELECT Col" & ${depCol} & ", COUNT(Col" & ${depCol} & ") WHERE Col" & ${depCol} & " IS NOT NULL GROUP BY Col" & ${depCol} & " ORDER BY COUNT(Col" & ${depCol} & ") DESC LABEL COUNT(Col" & ${depCol} & ") ''", 0), {"No departures data", ""})`);
+  const depCol = `MATCH("Departure City/Airport*", 'Form Responses 1'!1:1, 0)`;
+  airportSummarySheet.getRange("D4").setFormula(`=IFERROR(QUERY({'Form Responses 1'!A2:ZZ}, "SELECT Col" & ${depCol} & ", COUNT(Col" & ${depCol} & ") WHERE Col" & ${depCol} & " IS NOT NULL GROUP BY Col" & ${depCol} & " ORDER BY COUNT(Col" & ${depCol} & ") DESC LABEL COUNT(Col" & ${depCol} & ") ''", 0), {"No departures data", ""})`);
   
   airportSummarySheet.setColumnWidth(1, 300);
   airportSummarySheet.setColumnWidth(2, 100);
@@ -1941,21 +3188,29 @@ function setupAirportSummarySheet(ss, hasAirportFields) {
 }
 
 function generateForm(payload) { try {
-  // If not already running inside delegated Web App, check if delegation is configured
+  // If not already running inside delegated Web App, check execution context
   if (!payload.isDelegatedExecution) {
-    const activeEmail = Session.getActiveUser().getEmail().toLowerCase();
-    const requiredEmail = (payload.eventDetails.contactEmail || "us.events@tjc.org").toLowerCase();
-    const aliases = GmailApp.getAliases().map(alias => alias.toLowerCase());
-    const isMasterUser = (activeEmail === requiredEmail || aliases.includes(requiredEmail));
+    const isSheetContext = !!SpreadsheetApp.getActiveSpreadsheet();
+    const activeEmail = (Session.getActiveUser().getEmail() || "").toLowerCase().trim();
+    const effectiveEmail = (Session.getEffectiveUser().getEmail() || "").toLowerCase().trim();
+    const requiredEmail = (payload.eventDetails.contactEmail || "us.events@tjc.org").toLowerCase().trim();
+    const aliases = GmailApp.getAliases().map(alias => alias.toLowerCase().trim());
+    const isMasterUser = !!(activeEmail && (activeEmail === requiredEmail || aliases.includes(requiredEmail) || activeEmail === effectiveEmail));
 
     const props = PropertiesService.getScriptProperties();
     const delegatedUrl = props.getProperty('DELEGATED_WEB_APP_URL');
 
-    // MODEL B: If Delegated Web App is configured AND the active user is not already the Master Admin,
-    // dispatch through the Web App so coordinators generate under Master Admin privileges.
-    // If the active user is already the Master Admin / Shared Drive owner (or alias),
-    // execute directly to stamp folders/files under the master account without network overhead.
-    if (delegatedUrl && !isMasterUser) {
+    if (!isSheetContext) {
+      // Web App Portal execution (USER_DEPLOYING + DOMAIN): already executing as Master Admin.
+      const ctx = assertCallerAuthorized_();
+      const allowedDomain = (props.getProperty('ALLOWED_EMAIL_DOMAIN') || '@tjc.org').toLowerCase().trim();
+      const domainSuffix = allowedDomain.startsWith('@') ? allowedDomain : ('@' + allowedDomain);
+      if (!ctx.email || !ctx.email.endsWith(domainSuffix)) {
+        throw new Error(`Unauthorized: Signed-in account (${ctx.email || 'unknown'}) must belong to ${domainSuffix}.`);
+      }
+      payload.coordinatorEmail = ctx.email;
+      payload.isDelegatedExecution = true;
+    } else if (delegatedUrl && !isMasterUser) {
       payload.coordinatorEmail = activeEmail;
       payload.isDelegatedExecution = true;
       const secretToken = props.getProperty('WEB_APP_SECRET_TOKEN');
@@ -2245,6 +3500,9 @@ function generateForm(payload) { try {
   
   form.setDescription(descLines.join('\n\n'));
 
+  // Enforce deprecation of Birth year across all events
+  payload.selectedFields = payload.selectedFields.filter(f => f.name !== 'Birth year');
+
   // Enforce Parent/Guardian field visibility: safely remove if NOT a minor event
   if (!isMinorEvent) {
      payload.selectedFields = payload.selectedFields.filter(f => !f.name.includes('Parent/Guardian'));
@@ -2460,6 +3718,13 @@ function generateForm(payload) { try {
     });
   }
 
+  // Auto-branch childcare fields if present
+  const hasChildcare = payload.selectedFields.some(f => f.name === 'Do you need childcare?');
+  const childAgesField = payload.selectedFields.find(f => f.name === 'Please list the ages of your child(ren)');
+  if (hasChildcare && childAgesField) {
+    childAgesField.category = 'Childcare Information';
+  }
+
   // 4. Group selected fields by Category
   const fieldsByCategory = {};
   payload.selectedFields.forEach(field => {
@@ -2485,6 +3750,7 @@ function generateForm(payload) { try {
     "Personal & Contact Info",
     "Event Participant’s Information",
     "Event-Specific Participation",
+    "Childcare Information",
     "Arrival Arrangements",
     "Arrival Flight Details",
     "Arrival Train/Bus Details",
@@ -2508,6 +3774,9 @@ function generateForm(payload) { try {
 
   let arrivalDetailsItem = null;
   let departureDetailsItem = null;
+  let childcareItem = null;
+  let childcareSection = null;
+  let arrivalSection = null;
   let arrivalFlightSection = null;
   let departureSection = null;
   let departureFlightSection = null;
@@ -2517,6 +3786,8 @@ function generateForm(payload) { try {
 
   categories.forEach(category => {
     const pb = form.addPageBreakItem().setTitle(t(category));
+    if (category === 'Childcare Information') childcareSection = pb;
+    if (category === 'Arrival Arrangements') arrivalSection = pb;
     if (category === 'Arrival Flight Details') arrivalFlightSection = pb;
     if (category === 'Departure Arrangements') departureSection = pb;
     if (category === 'Departure Flight Details') departureFlightSection = pb;
@@ -2543,6 +3814,7 @@ function generateForm(payload) { try {
       const item = addFieldToForm(form, field, payload);
       if (item && field.name === 'Arrival Details' && item.getType() === FormApp.ItemType.MULTIPLE_CHOICE) arrivalDetailsItem = item;
       if (item && field.name === 'Departure Details' && item.getType() === FormApp.ItemType.MULTIPLE_CHOICE) departureDetailsItem = item;
+      if (item && field.name === 'Do you need childcare?' && item.getType() === FormApp.ItemType.MULTIPLE_CHOICE) childcareItem = item;
     });
   });
 
@@ -2557,8 +3829,19 @@ function generateForm(payload) { try {
     });
   }
 
-  // 6. Link Travel Logistics Page Navigation
+  // 6. Link Page Navigation
   const defaultNext = departureSection ? departureSection : (postTravelSection ? postTravelSection : FormApp.PageNavigationType.CONTINUE);
+
+  // Link Childcare Page Navigation
+  if (childcareItem && childcareSection) {
+    const postChildcareTarget = arrivalSection ? arrivalSection : defaultNext;
+    childcareSection.setGoToPage(postChildcareTarget);
+    const ccChoices = [
+      childcareItem.createChoice(t('Yes'), childcareSection),
+      childcareItem.createChoice(t('No'), postChildcareTarget)
+    ];
+    childcareItem.setChoices(ccChoices);
+  }
   
   if (arrivalFlightSection) {
     arrivalFlightSection.setGoToPage(defaultNext);
@@ -2621,7 +3904,7 @@ function generateForm(payload) { try {
   // -------------------------------------------------------------
   
   let targetFolder = null;
-  const ssId = SpreadsheetApp.getActiveSpreadsheet().getId();
+  const ssId = getMasterSpreadsheet_().getId();
   const masterSheetFile = DriveApp.getFileById(ssId);
   const parents = masterSheetFile.getParents();
   
@@ -2725,6 +4008,7 @@ function generateForm(payload) { try {
   setupCheckInSheet(responseSs);
   setupChangeLogSheet(responseSs, false);
   setupSummaryDashboard(responseSs, selectedNames);
+  setupDailyLodgingScheduleSheet(responseSs, selectedNames);
   
   const hasAirportFields = arrivalDetailsItem || departureSection || payload.selectedFields.some(f => f.name.includes('City/Airport'));
   setupAirportSummarySheet(responseSs, hasAirportFields);
@@ -2744,6 +4028,22 @@ function generateForm(payload) { try {
       DriveApp.getFileById(responseSs.getId()).moveTo(targetFolder);
     } catch (moveErr) {
       throw new Error(`File Placement Error: Successfully created the Form and Sheet, but could not move them into the "${formTitle}" folder in the Shared Drive (${moveErr.message}). Please ensure your account has at least "Content Manager" access to the USGA Events Registration Shared Drive.`);
+    }
+
+    // Create a single live Drive Shortcut to the Host Church / Coordinator Guide (if configured)
+    var guideShortcutCreated = false;
+    var guideShortcutUrl = "";
+    try {
+      const guideProps = PropertiesService.getScriptProperties();
+      const guideFileId = guideProps.getProperty("HOST_CHURCH_GUIDE_FILE_ID") || "";
+      if (guideFileId) {
+        const guideName = guideProps.getProperty("HOST_CHURCH_GUIDE_NAME") || DEFAULT_HOST_CHURCH_GUIDE_NAME_;
+        createDriveShortcut_(guideName, guideFileId, targetFolder.getId());
+        guideShortcutCreated = true;
+        guideShortcutUrl = "https://drive.google.com/file/d/" + guideFileId + "/view";
+      }
+    } catch (guideErr) {
+      Logger.log("Notice: Could not create Host Church Guide shortcut in event folder: " + guideErr.message);
     }
 
     // Automatically grant Editor access to the coordinator and contactEmail on the new event folder
@@ -2806,20 +4106,23 @@ function generateForm(payload) { try {
     const props = PropertiesService.getScriptProperties();
     let monitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
     const parsedEventStart = payload.eventDetails.startDate ? parseLocalDate(payload.eventDetails.startDate) : null;
+    const parsedEventEnd = payload.eventDetails.endDate ? parseLocalDate(payload.eventDetails.endDate) : null;
     monitor[form.getId()] = {
       title: formTitle,
       start: payload.eventDetails.regStartTimestamp || (payload.eventDetails.regStartDate ? parseLocalDate(payload.eventDetails.regStartDate).getTime() : null),
       end: payload.eventDetails.regEndTimestamp || (payload.eventDetails.regEndDate ? parseLocalDate(payload.eventDetails.regEndDate).getTime() : null),
       eventStart: parsedEventStart ? parsedEventStart.getTime() : null,
+      eventEnd: parsedEventEnd ? parsedEventEnd.getTime() : null,
       isExactEnd: payload.eventDetails.regEndDate ? payload.eventDetails.regEndDate.includes('T') : false,
       max: payload.eventDetails.maxAttendees ? parseInt(payload.eventDetails.maxAttendees, 10) : null,
       contactEmail: payload.eventDetails.contactEmail || "us.events@tjc.org",
-      timeZone: payload.eventDetails.userTimeZone || Session.getScriptTimeZone(),
+      coordinatorEmail: (payload.coordinatorEmail || Session.getActiveUser().getEmail() || "").toLowerCase().trim() || null,
+      timeZone: resolveChurchTimeZone((payload.eventDetails.host || "") + " " + (payload.eventDetails.title || ""), payload.eventDetails.userTimeZone || Session.getScriptTimeZone()),
       isZh: isZh,
       sheetId: responseSs.getId(),
       pubTransId: publicTransportId || null
     };
-    saveFormsToMonitor(monitor, props);
+    props.setProperty('FormsToMonitor', JSON.stringify(monitor));
       
       // Ensure cron trigger exists
       let hasCron = false;
@@ -2861,15 +4164,11 @@ function generateForm(payload) { try {
     genLock.releaseLock();
   }
 
-  let masterSs = SpreadsheetApp.getActiveSpreadsheet();
-  if (!masterSs) {
-    const props = PropertiesService.getScriptProperties();
-    const masterSheetId = props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
-    try {
-      masterSs = SpreadsheetApp.openById(masterSheetId);
-    } catch(e) {
-      Logger.log(`CRITICAL: Unable to open master spreadsheet (${masterSheetId}): ${e.message}`);
-    }
+  let masterSs = null;
+  try {
+    masterSs = getMasterSpreadsheet_();
+  } catch (e) {
+    Logger.log(`CRITICAL: Unable to open master spreadsheet: ${e.message}`);
   }
   if (masterSs) {
     appendAuditLog(masterSs, payload, form, responseSs, targetFolder);
@@ -2880,11 +4179,137 @@ function generateForm(payload) { try {
     sheetUrl: responseSs.getUrl(),
     publishedUrl: form.getPublishedUrl(),
     folderUrl: targetFolder ? targetFolder.getUrl() : "",
-    publicTransportUrl: publicTransportUrl
+    publicTransportUrl: publicTransportUrl,
+    guideShortcutCreated: guideShortcutCreated,
+    guideUrl: guideShortcutUrl
   };
   } catch (err) {
     throw new Error(err.message + "\nStack: " + err.stack);
   }
+}
+
+/**
+ * Standardizes the Medical Consent & Liability Release entity clause in English
+ * and Traditional Chinese to reference the General Assembly, related local
+ * churches and houses of prayer, and their authorized personnel (collectively,
+ * "TJC") without requiring per-event host church substitution. Idempotent.
+ */
+function standardizeMedicalConsentTextInText_(helpText) {
+  if (!helpText) return helpText;
+  let updated = String(helpText);
+
+  updated = updated.replace(
+    /(forever defend the General Assembly of the True Jesus Church in the USA,\s*)([^\n]+?)(,\s*and\s+(?:all\s+)?(?:its\/)?their authorized officers, employees, volunteers, and agents\s*\(collectively,?\s*[“"]TJC[”"]\))/g,
+    '$1related True Jesus Church local churches and houses of prayer, and their authorized officers, employees, volunteers, and agents (collectively, “TJC”)'
+  );
+
+  updated = updated.replace(
+    /(賠償及永久為真耶穌教會美國總會、)([^\n]+?)(及其各該授權之負責人、員工、志工與代理人（以下統稱「真耶穌教會」）抗辯)/g,
+    '$1其相關之真耶穌教會地方教會及祈禱所，$3'
+  );
+
+  return updated;
+}
+
+/**
+ * Updates Section Header items containing Medical Consent waiver text in a Google Form.
+ */
+function standardizeMedicalConsentTextInForm_(formId) {
+  const form = FormApp.openById(formId);
+  const items = form.getItems(FormApp.ItemType.SECTION_HEADER);
+  let didUpdate = false;
+
+  for (let i = 0; i < items.length; i++) {
+    const sec = items[i].asSectionHeaderItem();
+    const orig = sec.getHelpText() || '';
+    const updated = standardizeMedicalConsentTextInText_(orig);
+    if (updated !== orig) {
+      sec.setHelpText(updated);
+      didUpdate = true;
+    }
+  }
+
+  return {
+    formId: formId,
+    title: form.getTitle() || formId,
+    updated: didUpdate
+  };
+}
+
+/**
+ * Menu handler to standardize Medical Consent & Liability Release wording on a
+ * specified form (by edit URL or Form ID) or across all active monitored forms.
+ */
+function standardizeMedicalConsentTextMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const resp = ui.prompt(
+    'Standardize Medical Consent Waiver Text',
+    'Paste a Google Form edit URL or Form ID (e.g. 1lR90_AYztLTXtcBWZB9-B2Ou5kvGcYyHvj2mLjVX26Y) to update that form,\n' +
+    'OR leave blank and click OK to sync from System Log and standardize all active monitored forms:',
+    ui.ButtonSet.OK_CANCEL
+  );
+
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+
+  const input = resp.getResponseText().trim();
+  let targetIds = [];
+
+  if (input) {
+    if (/\/forms\/d\/e\//.test(input)) {
+      ui.alert(
+        'Public View Link Detected',
+        'Please paste the Google Form /edit URL or Form ID (not the public /forms/d/e/... viewform link), or leave the field blank to scan all active monitored forms.',
+        ui.ButtonSet.OK
+      );
+      return;
+    }
+    const match = input.match(/\/forms\/d\/(?!e\/)([a-zA-Z0-9_-]{10,})/) || input.match(/^([a-zA-Z0-9_-]{20,})$/);
+    if (!match) {
+      ui.alert('Invalid Input', 'Could not extract a valid Google Form ID from your input.', ui.ButtonSet.OK);
+      return;
+    }
+    targetIds = [match[1]];
+  } else {
+    syncActiveEventsFromSystemLog();
+    const props = PropertiesService.getScriptProperties();
+    const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+    targetIds = Object.keys(formsToMonitor);
+    if (targetIds.length === 0) {
+      ui.alert('No Active Forms Found', 'No active monitored forms were found in FormsToMonitor or System Log.', ui.ButtonSet.OK);
+      return;
+    }
+  }
+
+  const updatedForms = [];
+  let unchangedCount = 0;
+  const errors = [];
+
+  for (let i = 0; i < targetIds.length; i++) {
+    const id = targetIds[i];
+    try {
+      const res = standardizeMedicalConsentTextInForm_(id);
+      if (res.updated) {
+        updatedForms.push(`${res.title} (${res.formId})`);
+      } else {
+        unchangedCount++;
+      }
+    } catch (err) {
+      errors.push(`${id}: ${err.message}`);
+    }
+  }
+
+  const lines = [];
+  lines.push(`Scanned ${targetIds.length} form(s).`);
+  lines.push(`Updated: ${updatedForms.length}`);
+  lines.push(`Already standardized / no match: ${unchangedCount}`);
+  if (updatedForms.length > 0) {
+    lines.push('\nUpdated Forms:\n• ' + updatedForms.join('\n• '));
+  }
+  if (errors.length > 0) {
+    lines.push('\nErrors:\n• ' + errors.join('\n• '));
+  }
+
+  ui.alert('Standardize Medical Consent Waiver Text — Complete', lines.join('\n'), ui.ButtonSet.OK);
 }
 
 /**
@@ -2958,6 +4383,59 @@ function addFieldToForm(form, field, payload) {
     return item;
   }
 
+  if (field.name === 'Local Church' && payload.eventDetails && payload.eventDetails.region) {
+    const regionMap = {
+      'Central Region': 'Central',
+      'East Region': 'East',
+      'Northwest Region': 'NWR',
+      'Southwest Region': 'SWR'
+    };
+    const regionCode = regionMap[payload.eventDetails.region] || payload.eventDetails.region;
+    let regionalChurches = [];
+    try {
+      const airportSheet = getMasterSpreadsheet_().getSheetByName('Airport Mapping');
+      if (airportSheet) {
+        const data = airportSheet.getDataRange().getValues();
+        for (let i = 1; i < data.length; i++) {
+          if (data[i][0] && String(data[i][6]).trim() === regionCode) {
+            regionalChurches.push(String(data[i][0]).trim());
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (regionalChurches.length > 0) {
+      regionalChurches.sort();
+      item = form.addMultipleChoiceItem().setTitle(t(field.name));
+      item.setChoiceValues(regionalChurches.map(c => t(c)));
+      item.showOtherOption(true);
+      if (field.required) item.setRequired(true);
+      return item;
+    }
+  }
+
+  if (field.name === 'When is the EARLIEST you can depart for the event?') {
+    let titleText = field.name;
+    const startDate = payload.eventDetails && payload.eventDetails.startDate;
+    if (startDate) {
+      const d = parseLocalDate(startDate);
+      if (d) {
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+        const formattedDate = `${dayNames[d.getDay()]}, ${monthNames[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+        titleText = `When is the EARLIEST you can depart for the event on ${formattedDate}?`;
+      }
+    }
+    item = form.addMultipleChoiceItem().setTitle(t(titleText));
+    const opts = (field.options && field.options.length > 0)
+      ? field.options.filter(o => o !== 'Other' && o !== 'Other:')
+      : ['11am', '11:30am', '12pm', '12:30pm', '1pm', '1:30pm', '2pm', '2:30pm', '3pm', '3:30pm', '4pm'];
+    item.setChoiceValues(opts.map(o => t(o)));
+    item.showOtherOption(true);
+    if (field.required) item.setRequired(true);
+    return item;
+  }
+
   if (field.name === 'Age') {
     item = form.addTextItem().setTitle(t(field.name));
     const ageValidation = FormApp.createTextValidation()
@@ -2985,15 +4463,12 @@ function addFieldToForm(form, field, payload) {
   }
   
   if (field.name === 'Medical Consent and Liability Release Consent') {
-    const hostName = (payload.eventDetails && payload.eventDetails.host) ? payload.eventDetails.host : "______________________ (name(s) of hosting church(es) of the event)";
-    const hostNameZh = (payload.eventDetails && payload.eventDetails.host) ? payload.eventDetails.host : "________________（舉辦教會名稱）";
-    
     let enTitle = 'Medical Consent and Liability Release';
     let zhTitle = '醫療同意與免責聲明';
     
-    let enHelp = `IMPORTANT: I (or my child) will not be permitted to participate in the event and/or any related activities if I do not grant the medical consent and sign the liability release for myself (or my child) for this event.\n\nIn case of a medical emergency involving me (or my child) during the course of the event and/or any activities related to my (or my child’s) participation in the event, including without limitations, any activities during the course of my (or my child’s) lodging arranged by the hosting church of the event, whether before or after the event, I authorize designated church personnel to provide or administer reasonably necessary medications, first-aid, and basic life-saving measures, unless I have provided written notice of specific restrictions. In addition, I hereby give permission to church personnel to arrange for me (or my child) to seek medical care and attention. I also authorize medical personnel to administer any necessary and appropriate care. I fully understand and acknowledge that participation in this event and/or any related activities is voluntary and at my (or my child’s) own risk.\n\nIn consideration for being permitted to participate, I, on behalf of myself (or my child), and our next of kin, heirs, and legal representatives, promise to waive, release, discharge, hold harmless, indemnify, and forever defend the General Assembly of the True Jesus Church in the USA, the True Jesus Church in [${hostName}], and all its/their authorized officers, employees, volunteers, and agents (collectively “TJC”), from and against any and all known or unknown, foreseen or unforeseen bodily or personal injuries, death or permanent injury, illnesses, property damage, or other losses, including all resulting consequences, expenses, costs, and attorney’s fees, arising out of or in any way associated with participation in the event and/or any related activities, whether caused by negligence or not, to the fullest extent permitted by law.\n\nI accept full personal and legal responsibility for any risks associated with participation and understand this release is binding and perpetual.\n\nI further acknowledge and agree that in the event medical costs are not fully covered by my (or my child’s) insurance, I shall bear full financial responsibility for all such uncovered expenses.`;
+    let enHelp = `IMPORTANT: I (or my child) will not be permitted to participate in the event and/or any related activities if I do not grant the medical consent and sign the liability release for myself (or my child) for this event.\n\nIn case of a medical emergency involving me (or my child) during the course of the event and/or any activities related to my (or my child’s) participation in the event, including without limitations, any activities during the course of my (or my child’s) lodging arranged by the hosting church of the event, whether before or after the event, I authorize designated church personnel to provide or administer reasonably necessary medications, first-aid, and basic life-saving measures, unless I have provided written notice of specific restrictions. In addition, I hereby give permission to church personnel to arrange for me (or my child) to seek medical care and attention. I also authorize medical personnel to administer any necessary and appropriate care. I fully understand and acknowledge that participation in this event and/or any related activities is voluntary and at my (or my child’s) own risk.\n\nIn consideration for being permitted to participate, I, on behalf of myself (or my child), and our next of kin, heirs, and legal representatives, promise to waive, release, discharge, hold harmless, indemnify, and forever defend the General Assembly of the True Jesus Church in the USA, related True Jesus Church local churches and houses of prayer, and their authorized officers, employees, volunteers, and agents (collectively, “TJC”), from and against any and all known or unknown, foreseen or unforeseen bodily or personal injuries, death or permanent injury, illnesses, property damage, or other losses, including all resulting consequences, expenses, costs, and attorney’s fees, arising out of or in any way associated with participation in the event and/or any related activities, whether caused by negligence or not, to the fullest extent permitted by law.\n\nI accept full personal and legal responsibility for any risks associated with participation and understand this release is binding and perpetual.\n\nI further acknowledge and agree that in the event medical costs are not fully covered by my (or my child’s) insurance, I shall bear full financial responsibility for all such uncovered expenses.`;
     
-    let zhHelp = `重要聲明：本人知悉並理解，倘本人（或本人子女）未就本次活動提供醫療同意並簽署本責任免除聲明，則本人（或本人子女）將不得參與本活動及／或任何相關活動。\n\n如本人（或本人子女）在活動期間及／或參與本活動相關之任何活動中（包括但不限於活動前後，由主辦教會所安排之住宿期間所進行之任何活動）發生緊急醫療情況時，本人特此授權指定之教會人員，在未收到本人書面通知限制之情形下，提供或施行合理且必要之藥物、急救措施及基本生命維持措施。本人並進一步授權教會人員協助安排本人（或本人子女）接受醫療照護與治療，並同意授權相關醫療專業人員施行任何必要且適當之醫療處置。本人充分理解並確認，參與本活動及／或任何相關活動均屬自願，並由本人（或本人子女）自行承擔一切風險。\n\n作為允許本人（或本人子女）參與本活動之對價與條件，本人代表本人（或本人子女），以及本人及其近親、繼承人與法律代表人，特此同意放棄、免除、解除、使其不受損害，並賠償及永久為真耶穌教會美國總會、【${hostNameZh}】及其各該授權之負責人、員工、志工與代理人（以下統稱「真耶穌教會」）抗辯，使其免於承擔因本人（或本人子女）參與本活動及／或任何相關活動而產生或與之相關之一切已知或未知、可預見或不可預見之人身傷害、疾病、永久傷害、死亡、財產損失或其他任何損害或損失，以及因此所生之一切後果、費用、支出及律師費用，無論是否因過失所致，均於法律允許之最大範圍內適用。\n\n本人確認並同意，本人（或本人子女）自行承擔參與本活動之一切風險，且本免責與放棄責任之聲明具有永久效力，並對本人及相關繼受人具有法律約束力。\n\n本人並進一步確認，倘本人（或本人子女）之醫療費用未能由現有保險全額支付，本人同意自行承擔所有未獲保險理賠之醫療費用及相關支出。`;
+    let zhHelp = `重要聲明：本人知悉並理解，倘本人（或本人子女）未就本次活動提供醫療同意並簽署本責任免除聲明，則本人（或本人子女）將不得參與本活動及／或任何相關活動。\n\n如本人（或本人子女）在活動期間及／或參與本活動相關之任何活動中（包括但不限於活動前後，由主辦教會所安排之住宿期間所進行之任何活動）發生緊急醫療情況時，本人特此授權指定之教會人員，在未收到本人書面通知限制之情形下，提供或施行合理且必要之藥物、急救措施及基本生命維持措施。本人並進一步授權教會人員協助安排本人（或本人子女）接受醫療照護與治療，並同意授權相關醫療專業人員施行任何必要且適當之醫療處置。本人充分理解並確認，參與本活動及／或任何相關活動均屬自願，並由本人（或本人子女）自行承擔一切風險。\n\n作為允許本人（或本人子女）參與本活動之對價與條件，本人代表本人（或本人子女），以及本人及其近親、繼承人與法律代表人，特此同意放棄、免除、解除、使其不受損害，並賠償及永久為真耶穌教會美國總會、其相關之真耶穌教會地方教會及祈禱所，及其各該授權之負責人、員工、志工與代理人（以下統稱「真耶穌教會」）抗辯，使其免於承擔因本人（或本人子女）參與本活動及／或任何相關活動而產生或與之相關之一切已知或未知、可預見或不可預見之人身傷害、疾病、永久傷害、死亡、財產損失或其他任何損害或損失，以及因此所生之一切後果、費用、支出及律師費用，無論是否因過失所致，均於法律允許之最大範圍內適用。\n\n本人確認並同意，本人（或本人子女）自行承擔參與本活動之一切風險，且本免責與放棄責任之聲明具有永久效力，並對本人及相關繼受人具有法律約束力。\n\n本人並進一步確認，倘本人（或本人子女）之醫療費用未能由現有保險全額支付，本人同意自行承擔所有未獲保險理賠之醫療費用及相關支出。`;
     
     const otherLangs = languages.filter(l => l !== 'zh-TW');
     let finalTitle = translateText(enTitle, otherLangs);
@@ -3127,7 +4602,7 @@ if (field.name === 'Arrival City/Airport' || field.name === 'Departure City/Airp
   const host = (payload.eventDetails && payload.eventDetails.host) ? payload.eventDetails.host : "";
   
   try {
-    const airportSheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Airport Mapping');
+    const airportSheet = getMasterSpreadsheet_().getSheetByName('Airport Mapping');
     if (airportSheet) {
       const data = airportSheet.getDataRange().getValues();
       for (let i = 1; i < data.length; i++) {
@@ -3227,13 +4702,13 @@ if (field.name === 'Arrival City/Airport' || field.name === 'Departure City/Airp
        if (field.name === 'Class to attend' && payload.eventDetails && payload.eventDetails.classes && payload.eventDetails.classes.length > 0) {
           finalOptions = finalOptions.filter(opt => payload.eventDetails.classes.some(c => opt.includes(c)));
        }
-       const cleanOpts = finalOptions.filter(o => o !== 'Other');
+       const cleanOpts = finalOptions.filter(o => o !== 'Other' && o !== 'Other:');
        if (cleanOpts.length > 0) {
           item.setChoiceValues(cleanOpts.map(o => t(o)));
        } else {
           item.setChoiceValues([t('Option 1')]); // Fallback if somehow empty
        }
-       if (field.options.includes('Other')) item.showOtherOption(true);
+       if (finalOptions.includes('Other') || finalOptions.includes('Other:')) item.showOtherOption(true);
     } else if (nameLower.includes('yes/no') || nameLower.includes('consent') || nameLower.includes('release') || nameLower.includes('pick up') || nameLower.includes('drop off')) {
        item.setChoiceValues([t('Yes'), t('No')]);
     } else if (nameLower.includes('gender')) {
@@ -3245,6 +4720,103 @@ if (field.name === 'Arrival City/Airport' || field.name === 'Departure City/Airp
   }
   else if (typeStr.includes('checkbox')) {
     item = form.addCheckboxItem().setTitle(t(field.name));
+    if (field.name.toLowerCase().includes('dates i will attend') && payload.eventDetails && payload.eventDetails.startDate && payload.eventDetails.endDate) {
+      const dStart = parseLocalDate(payload.eventDetails.startDate);
+      const dEnd = parseLocalDate(payload.eventDetails.endDate);
+      if (dStart && dEnd) {
+        const startDay = new Date(dStart.getFullYear(), dStart.getMonth(), dStart.getDate());
+        const endDay = new Date(dEnd.getFullYear(), dEnd.getMonth(), dEnd.getDate());
+        if (startDay <= endDay) {
+          const dayNamesEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+          const dayNamesZh = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+          const monthNamesEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+          let dateChoices = [];
+          let cur = new Date(startDay.getTime());
+          let count = 0;
+          while (cur <= endDay && count < 30) {
+            const dayIdx = cur.getDay();
+            const m = cur.getMonth();
+            const dNum = cur.getDate();
+            const enStr = `${dayNamesEn[dayIdx]}, ${monthNamesEn[m]} ${dNum}`;
+            if (isZh) {
+              const zhStr = `${dayNamesZh[dayIdx]} (${m + 1}月${dNum}日)`;
+              dateChoices.push(`${enStr} / ${zhStr}`);
+            } else {
+              dateChoices.push(enStr);
+            }
+            cur.setDate(cur.getDate() + 1);
+            count++;
+          }
+          if (dateChoices.length > 0) {
+            item.setChoiceValues(dateChoices);
+            item.setRequired(field.required === true);
+            return item;
+          }
+        }
+      }
+    }
+    if (field.name === 'Meals Needed' && payload.eventDetails && payload.eventDetails.startDate && payload.eventDetails.endDate) {
+      const dStart = parseLocalDate(payload.eventDetails.startDate);
+      const dEnd = parseLocalDate(payload.eventDetails.endDate);
+      if (dStart && dEnd) {
+        const startDay = new Date(dStart.getFullYear(), dStart.getMonth(), dStart.getDate());
+        const endDay = new Date(dEnd.getFullYear(), dEnd.getMonth(), dEnd.getDate());
+        const daySpan = Math.round((endDay - startDay) / 86400000) + 1;
+        if (startDay <= endDay && daySpan >= 1 && daySpan <= 14) {
+          const hasStartTime = String(payload.eventDetails.startDate).includes('T');
+          const hasEndTime = String(payload.eventDetails.endDate).includes('T');
+          const dayNamesEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+          const dayNamesZh = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+          const monthNamesEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+          const mealZhMap = { 'Breakfast': '早餐', 'Lunch': '午餐', 'Dinner': '晚餐' };
+
+          let mealChoices = [];
+          let cur = new Date(startDay.getTime());
+          while (cur <= endDay) {
+            const isFirst = cur.getTime() === startDay.getTime();
+            const isLast = cur.getTime() === endDay.getTime();
+            const mealsForDay = [];
+            if (isFirst && isLast) {
+              if (!hasStartTime || dStart.getHours() < 10) mealsForDay.push('Breakfast');
+              if ((!hasStartTime || dStart.getHours() < 14) && (!hasEndTime || dEnd.getHours() >= 11)) mealsForDay.push('Lunch');
+              if (!hasEndTime || dEnd.getHours() >= 17) mealsForDay.push('Dinner');
+              if (mealsForDay.length === 0) mealsForDay.push('Breakfast', 'Lunch', 'Dinner');
+            } else if (isFirst) {
+              if (!hasStartTime || dStart.getHours() < 10) mealsForDay.push('Breakfast');
+              if (!hasStartTime || dStart.getHours() < 15) mealsForDay.push('Lunch');
+              mealsForDay.push('Dinner');
+            } else if (isLast) {
+              mealsForDay.push('Breakfast');
+              if (!hasEndTime || dEnd.getHours() >= 11) mealsForDay.push('Lunch');
+              if (!hasEndTime || dEnd.getHours() >= 17) mealsForDay.push('Dinner');
+            } else {
+              mealsForDay.push('Breakfast', 'Lunch', 'Dinner');
+            }
+
+            const dayIdx = cur.getDay();
+            const m = cur.getMonth();
+            const dNum = cur.getDate();
+            mealsForDay.forEach(meal => {
+              const enStr = `${dayNamesEn[dayIdx]}, ${monthNamesEn[m]} ${dNum} - ${meal}`;
+              if (isZh) {
+                const zhStr = `${dayNamesZh[dayIdx]} (${m + 1}月${dNum}日) - ${mealZhMap[meal]}`;
+                mealChoices.push(`${enStr} / ${zhStr}`);
+              } else {
+                mealChoices.push(enStr);
+              }
+            });
+            cur.setDate(cur.getDate() + 1);
+          }
+          if (mealChoices.length > 0) {
+            mealChoices.push(t('I do not need any meals'));
+            item.setChoiceValues(mealChoices);
+            item.setRequired(field.required === true);
+            return item;
+          }
+        }
+      }
+    }
     if (field.options && field.options.length > 0) {
        const cleanOpts = field.options.filter(o => o !== 'Other');
        if (cleanOpts.length > 0) {
@@ -3350,17 +4922,7 @@ function masterRespondToRegistration(e) {
   try {
     const hasLock = lock.tryLock(30000);
     if (!hasLock) {
-      Logger.log("masterRespondToRegistration: Lock acquisition timed out after 30s. Flagging row for auto-retry.");
-      try {
-        if (e && e.range) {
-          const timeoutSheet = e.range.getSheet();
-          const tHeaders = timeoutSheet.getRange(1, 1, 1, timeoutSheet.getLastColumn()).getValues()[0];
-          const sIdx = tHeaders.indexOf("Status");
-          if (sIdx !== -1) {
-            timeoutSheet.getRange(e.range.getRow(), sIdx + 1).setValue("Concurrency Lock Busy - Queued for Auto-Retry");
-          }
-        }
-      } catch (tagErr) {}
+      Logger.log("masterRespondToRegistration: Aborting execution - Lock acquisition timed out after 30s.");
       return;
     }
   } catch (lockErr) {
@@ -3652,53 +5214,25 @@ function masterRespondToRegistration(e) {
           });
         }
 
-        const pHeaders = data[0];
-        const buildPickupRow = (baseStatus) => {
-          const rowVals = new Array(pHeaders.length).fill("");
-          const mapCol = (hName, val) => {
-            const idx = pHeaders.findIndex(h => String(h).trim().toLowerCase() === hName.toLowerCase());
-            if (idx !== -1) rowVals[idx] = val;
-          };
-          mapCol("First Name", firstName);
-          mapCol("Last Name", lastName);
-          mapCol("Email", emailRecipient);
-          mapCol("Phone Number", formatSheetTextValue(phone, true));
-          mapCol("Arrival Details", arrDetails);
-          mapCol("Arrival Date", arrDate);
-          mapCol("Arrival Time", arrTime);
-          mapCol("Departing City/Airport", depCity);
-          mapCol("Arrival City/Airport", arrCity);
-          mapCol("Arrival Airline", arrAirline);
-          mapCol("Arrival Flight Number", arrFlight);
-          mapCol("Arrival Train/Bus Station", arrTrainStation);
-          mapCol("Arrival Carrier", arrCarrier);
-          mapCol("Arrival Train/Bus Number", arrTrainNumber);
-          mapCol("Status", baseStatus);
-          return rowVals;
-        };
+        let newRowData;
+        if (hasTrainBusCols) {
+          newRowData = [firstName, lastName, emailRecipient, phone, arrDetails, arrDate, arrTime, depCity, arrCity, arrAirline, arrFlight, arrTrainStation, arrCarrier, arrTrainNumber, flightStatus];
+        } else {
+          newRowData = [firstName, lastName, emailRecipient, phone, arrDetails, arrDate, arrTime, depCity, arrCity, arrAirline, arrFlight, flightStatus];
+        }
 
         if (foundRowIndex !== -1) {
-          const targetRow = buildPickupRow(flightStatus);
-          const existingRow = data[foundRowIndex - 1];
-          for (let c = 0; c < pHeaders.length; c++) {
-            const hName = String(pHeaders[c]).trim().toLowerCase();
-            if (["driver full name", "driver phone number", "trip sub-id", "vehicle slot", "driver vehicle / notes", "coordinator status", "one-click dispatch sms text"].includes(hName)) {
-              targetRow[c] = existingRow[c] || "";
-            }
-          }
-          pickupSheet.getRange(foundRowIndex, 1, 1, targetRow.length).setValues([targetRow]);
+          pickupSheet.getRange(foundRowIndex, 1, 1, newRowData.length).setValues([newRowData]);
           const isCancelled = data[foundRowIndex - 1][statusIdx] === "CANCELLED";
           const isUpdated = flightStatus === "UPDATED";
           const isWait = flightStatus === "WAITLISTED";
           pickupSheet.getRange(foundRowIndex, 1, 1, pickupSheet.getLastColumn())
-                     .setFontLine("none")
+                     .setFontLine(isWait ? "none" : (isCancelled ? "none" : null))
                      .setBackground(isWait ? "#fff7e0" : (isUpdated ? "#fff2cc" : null))
                      .setFontColor(isWait ? "#b06000" : (isUpdated ? "#b45f06" : null));
         } else {
-          const newRow = buildPickupRow(flightStatus);
-          const coordIdx = pHeaders.findIndex(h => String(h).trim().toLowerCase() === "coordinator status");
-          if (coordIdx !== -1) newRow[coordIdx] = "Unassigned";
-          pickupSheet.appendRow(newRow);
+          const fullRow = buildFullTransportationRow(data[0], newRowData);
+          pickupSheet.appendRow(fullRow);
           if (flightStatus === "WAITLISTED") {
             const lastRow = pickupSheet.getLastRow();
             pickupSheet.getRange(lastRow, 1, 1, pickupSheet.getLastColumn())
@@ -3816,53 +5350,28 @@ function masterRespondToRegistration(e) {
           });
         }
 
-        const dHeaders = data[0];
-        const buildDropoffRow = (baseStatus) => {
-          const rowVals = new Array(dHeaders.length).fill("");
-          const mapCol = (hName, val) => {
-            const idx = dHeaders.findIndex(h => String(h).trim().toLowerCase() === hName.toLowerCase());
-            if (idx !== -1) rowVals[idx] = val;
-          };
-          mapCol("First Name", firstName);
-          mapCol("Last Name", lastName);
-          mapCol("Email", emailRecipient);
-          mapCol("Phone Number", formatSheetTextValue(phone, true));
-          mapCol("Departure Details", depDetails);
-          mapCol("Departure Date", depDate);
-          mapCol("Departure Time", depTime);
-          mapCol("Departing City/Airport", depCityOut);
-          mapCol("Departure Airline", depAirline);
-          mapCol("Departure Flight Number", depFlight);
-          mapCol("Destination City/Airport", destCity);
-          mapCol("Departure Train/Bus Station", depTrainStation);
-          mapCol("Departure Carrier", depCarrier);
-          mapCol("Departure Train/Bus Number", depTrainNumber);
-          mapCol("Status", baseStatus);
-          return rowVals;
-        };
+        let updateData;
+        if (hasTrainBusCols) {
+          updateData = [firstName, lastName, emailRecipient, phone, depDetails, depDate, depTime, depCityOut, depAirline, depFlight, destCity, depTrainStation, depCarrier, depTrainNumber, flightStatus];
+        } else {
+          let hasDepDetails = data[0][4] && String(data[0][4]).toLowerCase().includes("details");
+          updateData = hasDepDetails ? 
+            [firstName, lastName, emailRecipient, phone, depDetails, depDate, depTime, depCityOut, depAirline, depFlight, destCity, flightStatus] :
+            [firstName, lastName, emailRecipient, phone, depDate, depTime, depCityOut, depAirline, depFlight, destCity, flightStatus];
+        }
 
         if (foundRowIndex !== -1) {
-          const targetRow = buildDropoffRow(flightStatus);
-          const existingRow = data[foundRowIndex - 1];
-          for (let c = 0; c < dHeaders.length; c++) {
-            const hName = String(dHeaders[c]).trim().toLowerCase();
-            if (["driver full name", "driver phone number", "trip sub-id", "vehicle slot", "driver vehicle / notes", "coordinator status", "one-click dispatch sms text"].includes(hName)) {
-              targetRow[c] = existingRow[c] || "";
-            }
-          }
-          dropoffSheet.getRange(foundRowIndex, 1, 1, targetRow.length).setValues([targetRow]);
+          dropoffSheet.getRange(foundRowIndex, 1, 1, updateData.length).setValues([updateData]);
           const isCancelled = data[foundRowIndex - 1][statusIdx] === "CANCELLED";
           const isUpdated = String(flightStatus).toUpperCase().startsWith("UPDATED");
           const isWait = flightStatus === "WAITLISTED";
           dropoffSheet.getRange(foundRowIndex, 1, 1, dropoffSheet.getLastColumn())
-                     .setFontLine("none")
+                     .setFontLine(isWait ? "none" : (isCancelled ? "none" : null))
                      .setBackground(isWait ? "#fff7e0" : (isUpdated ? "#fff2cc" : null))
                      .setFontColor(isWait ? "#b06000" : (isUpdated ? "#b45f06" : null));
         } else {
-          const newRow = buildDropoffRow(flightStatus);
-          const coordIdx = dHeaders.findIndex(h => String(h).trim().toLowerCase() === "coordinator status");
-          if (coordIdx !== -1) newRow[coordIdx] = "Unassigned";
-          dropoffSheet.appendRow(newRow);
+          const fullRow = buildFullTransportationRow(data[0], updateData);
+          dropoffSheet.appendRow(fullRow);
           if (flightStatus === "WAITLISTED") {
             const lastRow = dropoffSheet.getLastRow();
             dropoffSheet.getRange(lastRow, 1, 1, dropoffSheet.getLastColumn())
@@ -4060,6 +5569,8 @@ function masterRespondToRegistration(e) {
               else if (lHeader === "Age Group" && hLower.includes("age group")) mappedValue = val;
               else if (lHeader === "Local Church/Place of Worship" && (hLower.includes("local church") || hLower.includes("fellowship"))) mappedValue = val;
               else if (lHeader === "Staying at Host Church?" && isStayingAtChurchField(respHeader)) mappedValue = val;
+              else if (lHeader === "Arrival Date" && (hLower.includes("arrival date") || hLower.includes("抵達日期"))) mappedValue = val;
+              else if (lHeader === "Departure Date" && (hLower.includes("departure date") || hLower.includes("出發日期"))) mappedValue = val;
               else if (lHeader === "Lodging Before" && hLower.includes("lodging before")) mappedValue = val;
               else if (lHeader === "Lodging After" && hLower.includes("lodging after")) mappedValue = val;
               else if (lHeader === "Exact Lodging Dates" && (hLower.includes("exact dates") || hLower.includes("exact lodging dates"))) mappedValue = val;
@@ -4075,7 +5586,7 @@ function masterRespondToRegistration(e) {
         let lodgStatus = isWaitlisted ? "WAITLISTED" : "Active";
         if (foundLodgRowIndex !== -1 && statusIdx !== -1) {
           const oldRow = lodgData[foundLodgRowIndex - 1];
-          const watchHeaders = ["Lodging Before", "Lodging After", "Exact Lodging Dates", "Sleeping Bag/Pillow", "Sleep Preferences & Habits", "Other Special Needs"];
+          const watchHeaders = ["Arrival Date", "Departure Date", "Lodging Before", "Lodging After", "Exact Lodging Dates", "Sleeping Bag/Pillow", "Sleep Preferences & Habits", "Other Special Needs"];
           let changed = false;
           const changedDiffs = [];
           for (const wh of watchHeaders) {
@@ -4136,7 +5647,7 @@ function masterRespondToRegistration(e) {
           const isUpdated = lodgStatus === "UPDATED";
           const isWait = lodgStatus === "WAITLISTED";
           lodgingSheet.getRange(foundLodgRowIndex, 1, 1, lodgingSheet.getLastColumn())
-                      .setFontLine("none")
+                      .setFontLine(isWait ? "none" : (isCancelled ? "none" : null))
                       .setBackground(isWait ? "#fff7e0" : (isUpdated ? "#fff2cc" : null))
                       .setFontColor(isWait ? "#b06000" : (isUpdated ? "#b45f06" : null));
         } else {
@@ -4211,8 +5722,8 @@ function masterRespondToRegistration(e) {
       const arrivalSummary = buildArrivalSummaryText(arrDetails, arrDate, arrTime, exactLodgingDatesVal, lodgingBeforeVal, isRejected);
       if (foundCiRow !== -1) {
         // Update Columns C..F (Last Name, First Name, Local Church, Arrival Date & Mode) and Col J (Email) while preserving Checkboxes (A, B), Formulas (G, H), and Notes (I)
-        checkInSheet.getRange(foundCiRow, 3, 1, 4).setValues([[formatSheetTextValue(lastName), formatSheetTextValue(firstName), formatSheetTextValue(localChurchVal), formatSheetTextValue(arrivalSummary)]]);
-        checkInSheet.getRange(foundCiRow, 10).setValue(formatSheetTextValue(emailRecipient));
+        checkInSheet.getRange(foundCiRow, 3, 1, 4).setValues([[lastName, firstName, localChurchVal, arrivalSummary]]);
+        checkInSheet.getRange(foundCiRow, 10).setValue(emailRecipient);
         if (isRejected) {
           checkInSheet.getRange(foundCiRow, 1, 1, 10).setFontLine("line-through").setBackground("#f4cccc").setFontColor("#666666");
         }
@@ -4221,14 +5732,14 @@ function masterRespondToRegistration(e) {
         checkInSheet.appendRow([
           false,
           false,
-          formatSheetTextValue(lastName),
-          formatSheetTextValue(firstName),
-          formatSheetTextValue(localChurchVal),
-          formatSheetTextValue(arrivalSummary),
+          lastName,
+          firstName,
+          localChurchVal,
+          arrivalSummary,
           getCheckInRoomLookupFormula(),
           getCheckInGroupLookupFormula(),
           "",
-          formatSheetTextValue(emailRecipient)
+          emailRecipient
         ]);
         const newCiRow = checkInSheet.getLastRow();
         checkInSheet.getRange(newCiRow, 1, 1, 2).setDataValidation(cbRule).setHorizontalAlignment("center");
@@ -4331,8 +5842,6 @@ function masterRespondToRegistration(e) {
     if (isRejected) bodyContent = rejectionContent;
     else if (isWaitlisted) bodyContent = waitlistContent;
 
-    let form = null;
-
     // Fast-path: Check trigger event object directly
     if (e && e.response && typeof e.response.getEditResponseUrl === 'function') {
       try {
@@ -4342,12 +5851,11 @@ function masterRespondToRegistration(e) {
       }
     }
 
+    let form = null;
     if (!editResponseUrl) {
       try {
         const formUrl = responseSs.getFormUrl();
-        if (formUrl) {
-          form = FormApp.openByUrl(formUrl);
-        }
+        form = FormApp.openByUrl(formUrl);
         
         // Pre-index item titles once to eliminate N*M RPC calls
         const itemTitleMap = new Map();
@@ -4559,7 +6067,7 @@ function masterRespondToRegistration(e) {
 }
 
 function testEmailVersions() {
-  const testEmail = Session.getActiveUser().getEmail() || "us.events@tjc.org";
+  const testEmail = "david.liou@tjc.org";
   const testName = "Test User";
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -4666,27 +6174,42 @@ function appendAuditLog(ss, payload, form, responseSs, targetFolder) {
     let headers = [];
     if (!logSheet) {
       logSheet = ss.insertSheet("System Log");
-      headers = [
-        "Timestamp", "Template Name", "Event Year", "Coordinator", "Event Title", 
-        "Send-As Mailbox", "Form URL", "Response Sheet URL", "Drive Folder URL", 
-        "Fields Included", "Archive Status", "Registration Open", "Registration Close", "Event Start Date"
-      ];
+      headers = ["Timestamp", "Template Name", "Event Year", "Coordinator", "Event Title", "Send-As Mailbox", "Form URL", "Response Sheet URL", "Drive Folder URL", "Fields Included", "Archive Status", "Registration Open", "Registration Close", "Event Start Date", "Event End Date"];
       logSheet.appendRow(headers);
-      logSheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#f3f3f3");
+      logSheet.getRange("A1:N1").setFontWeight("bold").setBackground("#f3f3f3");
       logSheet.setFrozenRows(1);
     } else {
       headers = logSheet.getRange(1, 1, 1, logSheet.getLastColumn()).getValues()[0];
-      const requiredCols = [
-        "Template Name", "Event Year", "Drive Folder URL", 
-        "Archive Status", "Registration Open", "Registration Close", "Event Start Date"
-      ];
-      requiredCols.forEach(col => {
-        if (headers.indexOf(col) === -1) {
-          logSheet.insertColumnAfter(logSheet.getLastColumn());
-          logSheet.getRange(1, logSheet.getLastColumn()).setValue(col);
-          headers.push(col);
+      if (headers.indexOf("Template Name") === -1) {
+        logSheet.insertColumnAfter(1);
+        logSheet.getRange("B1").setValue("Template Name");
+        headers = logSheet.getRange(1, 1, 1, logSheet.getLastColumn()).getValues()[0];
+      }
+      if (headers.indexOf("Event Year") === -1) {
+        logSheet.insertColumnAfter(2); 
+        logSheet.getRange("C1").setValue("Event Year");
+        headers = logSheet.getRange(1, 1, 1, logSheet.getLastColumn()).getValues()[0];
+      }
+      if (headers.indexOf("Drive Folder URL") === -1) {
+        const respIdx = headers.indexOf("Response Sheet URL");
+        if (respIdx !== -1) {
+          logSheet.insertColumnAfter(respIdx + 1);
+          logSheet.getRange(1, respIdx + 2).setValue("Drive Folder URL");
+        } else {
+          logSheet.insertColumnAfter(headers.length);
+          logSheet.getRange(1, headers.length + 1).setValue("Drive Folder URL");
+        }
+        headers = logSheet.getRange(1, 1, 1, logSheet.getLastColumn()).getValues()[0];
+      }
+      const requiredNewHeaders = ["Archive Status", "Registration Open", "Registration Close", "Event Start Date", "Event End Date"];
+      requiredNewHeaders.forEach(reqH => {
+        if (headers.indexOf(reqH) === -1) {
+          logSheet.insertColumnAfter(headers.length);
+          logSheet.getRange(1, headers.length + 1).setValue(reqH);
+          headers.push(reqH);
         }
       });
+      logSheet.getRange(1, 1, 1, headers.length).setFontWeight("bold").setBackground("#f3f3f3");
     }
 
     const timestamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "MM/dd/yyyy HH:mm:ss");
@@ -4695,26 +6218,36 @@ function appendAuditLog(ss, payload, form, responseSs, targetFolder) {
     const eventYear = payload.eventDetails.year || "";
     const eventTitle = payload.eventDetails.title;
     const sendAs = payload.eventDetails.contactEmail;
-    const fieldNames = (payload.selectedFields || []).map(f => f.name).join(", ");
-    const regOpen = payload.eventDetails.regStartDate || payload.eventDetails.startDate || "";
-    const regClose = payload.eventDetails.regEndDate || payload.eventDetails.endDate || "";
-    const eventStartDate = payload.eventDetails.startDate || payload.eventDetails.eventStartDate || "";
+    const fieldNames = payload.selectedFields.map(f => f.name).join(", ");
 
     const rowData = new Array(headers.length).fill("");
-    if (headers.indexOf("Timestamp") !== -1) rowData[headers.indexOf("Timestamp")] = timestamp;
-    if (headers.indexOf("Template Name") !== -1) rowData[headers.indexOf("Template Name")] = templateName;
-    if (headers.indexOf("Event Year") !== -1) rowData[headers.indexOf("Event Year")] = eventYear;
-    if (headers.indexOf("Coordinator") !== -1) rowData[headers.indexOf("Coordinator")] = coordinator;
-    if (headers.indexOf("Event Title") !== -1) rowData[headers.indexOf("Event Title")] = eventTitle;
-    if (headers.indexOf("Send-As Mailbox") !== -1) rowData[headers.indexOf("Send-As Mailbox")] = sendAs;
-    if (headers.indexOf("Form URL") !== -1) rowData[headers.indexOf("Form URL")] = form.getPublishedUrl();
-    if (headers.indexOf("Response Sheet URL") !== -1) rowData[headers.indexOf("Response Sheet URL")] = responseSs.getUrl();
-    if (headers.indexOf("Drive Folder URL") !== -1) rowData[headers.indexOf("Drive Folder URL")] = targetFolder ? targetFolder.getUrl() : "";
-    if (headers.indexOf("Fields Included") !== -1) rowData[headers.indexOf("Fields Included")] = fieldNames;
-    if (headers.indexOf("Archive Status") !== -1) rowData[headers.indexOf("Archive Status")] = "Active";
-    if (headers.indexOf("Registration Open") !== -1) rowData[headers.indexOf("Registration Open")] = regOpen;
-    if (headers.indexOf("Registration Close") !== -1) rowData[headers.indexOf("Registration Close")] = regClose;
-    if (headers.indexOf("Event Start Date") !== -1) rowData[headers.indexOf("Event Start Date")] = eventStartDate;
+    rowData[headers.indexOf("Timestamp")] = timestamp;
+    rowData[headers.indexOf("Template Name")] = templateName;
+    rowData[headers.indexOf("Event Year")] = eventYear;
+    rowData[headers.indexOf("Coordinator")] = coordinator;
+    rowData[headers.indexOf("Event Title")] = eventTitle;
+    rowData[headers.indexOf("Send-As Mailbox")] = sendAs;
+    rowData[headers.indexOf("Form URL")] = form.getPublishedUrl();
+    rowData[headers.indexOf("Response Sheet URL")] = responseSs.getUrl();
+    if (headers.indexOf("Drive Folder URL") !== -1) {
+      rowData[headers.indexOf("Drive Folder URL")] = targetFolder ? targetFolder.getUrl() : "";
+    }
+    rowData[headers.indexOf("Fields Included")] = fieldNames;
+    if (headers.indexOf("Archive Status") !== -1) {
+      rowData[headers.indexOf("Archive Status")] = "";
+    }
+    if (headers.indexOf("Registration Open") !== -1) {
+      rowData[headers.indexOf("Registration Open")] = formatLogDate(payload.eventDetails.regStartDate);
+    }
+    if (headers.indexOf("Registration Close") !== -1) {
+      rowData[headers.indexOf("Registration Close")] = formatLogDate(payload.eventDetails.regEndDate);
+    }
+    if (headers.indexOf("Event Start Date") !== -1) {
+      rowData[headers.indexOf("Event Start Date")] = formatLogDate(payload.eventDetails.startDate);
+    }
+    if (headers.indexOf("Event End Date") !== -1) {
+      rowData[headers.indexOf("Event End Date")] = formatLogDate(payload.eventDetails.endDate);
+    }
 
     logSheet.appendRow(rowData);
   } catch(e) {
@@ -4728,20 +6261,33 @@ function appendAuditLog(ss, payload, form, responseSs, targetFolder) {
 
 function cleanupDeadTriggers() {
   const ui = SpreadsheetApp.getUi();
-  if (!isAuthorizedAdmin()) {
-    ui.alert('Access Denied', 'You do not have administrative privileges to execute trigger maintenance.', ui.ButtonSet.OK);
-    return;
-  }
   const triggers = ScriptApp.getProjectTriggers();
   let deletedCount = 0;
   let activeCount = 0;
   let cronCount = 0;
+  let dashCronCount = 0;
+  let transportCronCount = 0;
   
   for (let i = 0; i < triggers.length; i++) {
     const trigger = triggers[i];
-    if (trigger.getHandlerFunction() === 'masterFormLifecycleCron') {
+    const handler = trigger.getHandlerFunction();
+    if (handler === 'masterFormLifecycleCron') {
       cronCount++;
       if (cronCount > 1) {
+        ScriptApp.deleteTrigger(trigger);
+        deletedCount++;
+        continue;
+      }
+    } else if (handler === 'refreshMasterEventDashboard') {
+      dashCronCount++;
+      if (dashCronCount > 1) {
+        ScriptApp.deleteTrigger(trigger);
+        deletedCount++;
+        continue;
+      }
+    } else if (handler === 'backgroundTransportationSync') {
+      transportCronCount++;
+      if (transportCronCount > 1) {
         ScriptApp.deleteTrigger(trigger);
         deletedCount++;
         continue;
@@ -4766,10 +6312,6 @@ function cleanupDeadTriggers() {
 
 function deleteAllTriggers() {
   const ui = SpreadsheetApp.getUi();
-  if (!isAuthorizedAdmin()) {
-    ui.alert('Access Denied', 'You do not have administrative privileges to delete triggers.', ui.ButtonSet.OK);
-    return;
-  }
   const response = ui.alert('WARNING: Delete ALL Triggers?', 
     'This will delete ALL email automation triggers for EVERY form you have generated so far and clear monitored event records. Only do this if you are testing and want a fresh start. Continue?', 
     ui.ButtonSet.YES_NO);
@@ -4782,10 +6324,8 @@ function deleteAllTriggers() {
   }
   
   PropertiesService.getScriptProperties().deleteProperty('FormsToMonitor');
-  // Re-establish essential hourly lifecycle trigger
-  ScriptApp.newTrigger('masterFormLifecycleCron').timeBased().everyHours(1).create();
 
-  ui.alert('Success', `Deleted ${triggers.length} triggers and reset monitored events. Re-created the essential masterFormLifecycleCron hourly trigger.`, ui.ButtonSet.OK);
+  ui.alert('Success', `Deleted all ${triggers.length} triggers and cleared monitored events. You can now generate new forms.`, ui.ButtonSet.OK);
 }
 
 // =======================================================================
@@ -4796,11 +6336,6 @@ function runSetup() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ui = SpreadsheetApp.getUi();
   
-  if (!isAuthorizedAdmin()) {
-    ui.alert('Access Denied', 'You do not have administrative privileges to run initial configuration setup.', ui.ButtonSet.OK);
-    return;
-  }
-
   const response = ui.alert('Setup USGA Configuration', 
     'This will create/overwrite the "Field Dictionary" and "Templates" tabs in this Google Sheet. Continue?', 
     ui.ButtonSet.YES_NO);
@@ -4809,8 +6344,11 @@ function runSetup() {
 
   setupFieldDictionary(ss);
   setupTemplates(ss);
+  try { CacheService.getScriptCache().remove("USGA_CONFIG_DATA_V3"); } catch (e) {}
   setupAirportMapping(ss);
-  invalidateConfigCache();
+  if (!ss.getSheetByName('Authorized Users')) {
+    setupAuthorizedUsersSheet(ss);
+  }
   
   ui.alert('Success', 'Configuration sheets have been successfully created!', ui.ButtonSet.OK);
 }
@@ -4885,9 +6423,9 @@ function setupFieldDictionary(ss) {
     ['Personal & Contact Info', 'Email', 'Short Answer Text', true],
     ['Personal & Contact Info', 'Phone', 'Short Answer Text', true],
     ['Personal & Contact Info', 'Gender', 'Radio', true, 'Male', 'Female'],
-    ['Personal & Contact Info', 'Birth year', 'Short Answer Text', true],
     ['Personal & Contact Info', 'Age', 'Short Answer Text', true],
     ['Personal & Contact Info', 'My current age group', 'Radio', true, '12-14', '15-18', '19-25', '26-35', '36-50', '51+'],
+    ['Personal & Contact Info', 'Age Group', 'Radio', true, 'J2', 'College', 'Post-College and Above', 'Other'],
     ['Personal & Contact Info', 'Local Church', 'Short Answer Text', true],
     ['Personal & Contact Info', 'Primary Language', 'Radio', true, 'English', 'Mandarin', 'Cantonese', 'Spanish', 'Japanese', 'Korean', 'French', 'German', 'Italian', 'Portuguese', 'Russian', 'Arabic', 'Hindi', 'Bengali', 'Thai', 'Vietnamese', 'Indonesian', 'Tagalog', 'Dutch', 'Polish', 'Turkish', 'Greek', 'Other'],
     ['Personal & Contact Info', 'Secondary Language', 'Dropdown', false, 'None', 'English', 'Mandarin', 'Cantonese', 'Spanish', 'Japanese', 'Korean', 'French', 'German', 'Italian', 'Portuguese', 'Russian', 'Arabic', 'Hindi', 'Bengali', 'Thai', 'Vietnamese', 'Indonesian', 'Tagalog', 'Dutch', 'Polish', 'Turkish', 'Greek', 'Other'],
@@ -4908,6 +6446,7 @@ function setupFieldDictionary(ss) {
     ['Event-Specific Participation', 'I will attend...', 'Dropdown', true, 'In Person', 'Online', 'Attendance tentatively unsure'],
     ['Event-Specific Participation', 'Attendance commitment', 'Radio', true, 'Full time', 'Part time'],
     ['Event-Specific Participation', 'Dates I will attend', 'Checkboxes', true, 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    ['Event-Specific Participation', 'Meals Needed', 'Checkboxes', true, 'Friday Dinner', 'Saturday Breakfast', 'Saturday Lunch', 'Saturday Dinner', 'Sunday Breakfast', 'Sunday Lunch', 'I do not need any meals'],
     ['Event-Specific Participation', 'Are you in: College/Working', 'Checkboxes', true, 'College', 'Working', 'Other'],
     ['Event-Specific Participation', 'What year are you in college?', 'Dropdown', true, 'Freshman', 'Sophomore', 'Junior', 'Senior', 'Graduate Student', 'Other'],
     ['Event-Specific Participation', 'What is your current work status?', 'Checkboxes', true, 'Full-time', 'Part-time', 'Self-employed', 'Unemployed', 'Student'],
@@ -4933,6 +6472,9 @@ function setupFieldDictionary(ss) {
     ['Event-Specific Participation', 'I\'m a (Delegate/Observer)', 'Dropdown', true, 'Delegate', 'Observer'],
     ['Event-Specific Participation', 'Completed ___ years of NATS', 'Dropdown', true, '0', '1', '2', '3', '4+'],
     ['Event-Specific Participation', 'Class A/B preference', 'Radio', true, 'Class A', 'Class B'],
+    ['Event-Specific Participation', 'Which class(es) do you currently teach?', 'Checkboxes', true, 'Kindergarten', 'Elementary 1', 'Elementary 2', 'Junior 1', 'Junior 2', 'Senior'],
+    ['Event-Specific Participation', 'Do you need childcare?', 'Radio', true, 'Yes', 'No'],
+    ['Event-Specific Participation', 'Please list the ages of your child(ren)', 'Short Answer Text', false],
 
     ['Arrival Arrangements', 'Arrival Details', 'Multiple choice', true, 'I am arriving by car', 'I am arriving by flight', 'I am arriving by train/bus', 'I do not need pickup'],
     ['Arrival Arrangements', 'Arrival Date', 'Date', true],
@@ -4964,6 +6506,12 @@ function setupFieldDictionary(ss) {
     
     ['Other Travel Logistics', 'My train/bus information', 'Paragraph', false],
     ['Other Travel Logistics', 'I will arrange my own ride (additional notes)', 'Paragraph', false],
+    ['Other Travel Logistics', 'Will you need a ride to the event?', 'Radio', true, 'Yes', 'I will arrange my own transportation'],
+    ['Other Travel Logistics', 'Will you need a ride back from the event?', 'Radio', true, 'Yes', 'I will arrange my own transportation'],
+    ['Other Travel Logistics', 'When is the EARLIEST you can depart for the event?', 'Radio', false, '11am', '11:30am', '12pm', '12:30pm', '1pm', '1:30pm', '2pm', '2:30pm', '3pm', '3:30pm', '4pm', 'Other'],
+    ['Other Travel Logistics', 'Are you able and willing to help as a driver?', 'Radio', false, 'Yes, and I am at least 25 years old.', 'Yes, but I am under 25 years old.', 'No, I am not able to.'],
+    ['Other Travel Logistics', 'Return Trip Availability', 'Radio', false, 'I need to be back by 8pm.', 'I can be back by 10pm.', 'Other'],
+    ['Other Travel Logistics', 'Will you need local transportation to off-site fellowship venue(s)?', 'Radio', true, 'Yes', 'No', 'I will arrange my own ride'],
 
     ['Lodging & Accommodation', 'Lodging Arrangement 住宿安排', 'Radio', true, 'Lodging at host church / 主辦教會安排住宿', 'Self-arranged lodging & transit / 自行安排住行'],
     ['Lodging & Accommodation', 'I will be staying at the hosting church.', 'Radio', true, 'Yes', 'No'],
@@ -4979,7 +6527,8 @@ function setupFieldDictionary(ss) {
 
     ['Releases & Feedback', 'Medical Consent and Liability Release Consent', 'Radio', true, 'Yes', 'No'],
     ['Releases & Feedback', 'General Media Release Consent', 'Radio', true, 'Yes', 'No'],
-    ['Releases & Feedback', 'Signature by Participant/Authorized Signatory', 'Short Answer Text', true]
+    ['Releases & Feedback', 'Signature by Participant/Authorized Signatory', 'Short Answer Text', true],
+    ['Releases & Feedback', 'Additional Comments', 'Paragraph', false]
   ];
   
   const maxCols = Math.max(data[0].length, ...dictionary.map(row => row.length));
@@ -5015,21 +6564,24 @@ function setupTemplates(ss) {
   const templates = [
     ['Online National Sacred Music Workshop', 'First Name', 'Last Name', 'Email', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
     ['National Evangelical Workers\' Workshop (NEWW)', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I will attend...', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
-    ['Online National Adult Theological Seminar (OATS)', 'First Name', 'Last Name', 'Email', 'Birth year', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I will attend...', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
+    ['Online National Adult Theological Seminar (OATS)', 'First Name', 'Last Name', 'Email', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I will attend...', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
     ['National Marriage Coordinators\' Workshop (NMCW)', 'First Name', 'Last Name', 'Local Church', 'Phone', 'Email', 'Gender', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
-    ['Sacred Music Camp (SMC)', 'First Name', 'Last Name', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
-    ['Southwest Region Music Ministry Program (MMP)', 'First Name', 'Last Name', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Departure Details', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
-    ['Ministry Volunteer Program (MVP) Workshop', 'First Name', 'Last Name', 'Gender', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
-    ['National Youth Theological Seminar (NYTS) - All Years', 'First Name', 'Last Name', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
-    ['Pioneer Volunteer Ministry Program (PMVP)', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'Birth year', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.'],
+    ['Sacred Music Camp (SMC)', 'First Name', 'Last Name', 'Age', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['Music Ministry Program (MMP)', 'First Name', 'Last Name', 'Age', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Departure Details', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['Ministry Volunteer Program (MVP) Workshop', 'First Name', 'Last Name', 'Age', 'Gender', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['National Youth Theological Seminar (NYTS) - All Years', 'First Name', 'Last Name', 'Age', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['Pioneer Volunteer Ministry Program (PMVP)', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.'],
     ['National Youth Servitude Training (NYST)', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event'],
     ['National Youth Fellowship (NYF)', 'First Name', 'Last Name', 'Email', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Are you in: College/Working', 'Participant can help with the following', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Medical Consent and Liability Release Consent', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Date', 'Arrival Time', 'Arrival Airline', 'Arrival Flight Number', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number'],
     ['USGA Ministers Workshop', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Lodging Arrangement 住宿安排'],
-    ['National Adult Theological Seminar (NATS)', 'First Name', 'Last Name', 'Email', 'Birth year', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.'],
+    ['National Adult Theological Seminar (NATS)', 'First Name', 'Last Name', 'Email', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.'],
     ['National Church Conference (NCC)', 'First Name', 'Last Name', 'Local Church', 'Email', 'Phone', 'Gender', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Lodging Arrangement 住宿安排'],
     ['Student Spiritual Convocation (SSC)', 'First Name', 'Last Name', 'Class to attend', 'Grade (As of September)', 'Gender', 'Local Church', 'Age', 'Name of Parent/Guardian (if Participant is under 18)', 'Email', 'Minor\'s Email (at least 13 years of age)', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Do you need someone to interpret for you in class?', 'Interpretation Language', 'Sleeping Bag/Pillow', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'General Media Release Consent', 'Medical Consent and Liability Release Consent', 'Signature by Participant/Authorized Signatory'],
-    ['Young Adult Spiritual Convocation (YASC)', 'First Name', 'Last Name', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Are you in: College/Working', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
-    ['College Youth Spiritual Convocation (CYSC)', 'First Name', 'Last Name', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)']
+    ['Young Adult Spiritual Convocation (YASC)', 'First Name', 'Last Name', 'Age', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Are you in: College/Working', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'I will be staying at the hosting church.', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['College Youth Spiritual Convocation (CYSC)', 'First Name', 'Last Name', 'Age', 'Email', 'Minor\'s Email (at least 13 years of age)', 'Phone', 'Gender', 'Local Church', 'I am a baptized member of the True Jesus Church', 'I have received the Holy Spirit', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Participant can help with the following', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I need lodging before the event', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'I need lodging after the event', 'Dress Code Agreement', 'Name of Parent/Guardian (if Participant is under 18)'],
+    ['Religious Education Teachers Workshop (RETW)', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Which class(es) do you currently teach?', 'Dates I will attend', 'Participant can help with the following', 'Do you need childcare?', 'Please list the ages of your child(ren)', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'I will be staying at the hosting church.', 'Specify exact dates of arrival/departure for lodging', 'I need lodging before the event', 'I need lodging after the event', 'Sleeping Bag/Pillow', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'General Media Release Consent', 'Medical Consent and Liability Release Consent', 'Signature by Participant/Authorized Signatory'],
+    ['Youth Visitation', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Local Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Will you need a ride to the event?', 'Will you need a ride back from the event?', 'When is the EARLIEST you can depart for the event?', 'Are you able and willing to help as a driver?', 'Return Trip Availability', 'Food/Medicine Restrictions', 'Additional Comments', 'General Media Release Consent', 'Medical Consent and Liability Release Consent', 'Signature by Participant/Authorized Signatory'],
+    ['Regional Youth Fellowship', 'First Name', 'Last Name', 'Email', 'Phone', 'Gender', 'Age Group', 'Local Church', 'Emergency Contact Person', 'Emergency Contact Relationship', 'Emergency Contact Phone', 'Voice part(s)', 'Dates I will attend', 'Meals Needed', 'Arrival Details', 'Arrival Date', 'Arrival Time', 'Departing City/Airport', 'Arrival City/Airport', 'Arrival Airline', 'Arrival Flight Number', 'Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number', 'Departure Details', 'Departure Date', 'Departure Time', 'Departure City/Airport', 'Destination City/Airport', 'Departure Airline', 'Departure Flight Number', 'Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number', 'Will you need local transportation to off-site fellowship venue(s)?', 'I will be staying at the hosting church.', 'I need lodging before the event', 'I need lodging after the event', 'Sleeping Bag/Pillow', 'Sleep Preferences & Habits (select all that apply)', 'Food/Medicine Restrictions', 'Other Special Needs/Accommodations (e.g., mobility assistance)', 'General Media Release Consent', 'Medical Consent and Liability Release Consent', 'Signature by Participant/Authorized Signatory', 'Additional Comments']
   ];
   
   let maxCols = data[0].length;
@@ -5167,7 +6719,20 @@ function translateText(text, targetLanguages) {
       'Central Region': '中區',
       'East Region': '東區',
       'Northwest Region': '西北區',
-      'Southwest Region': '西南區'
+      'Southwest Region': '西南區',
+      'Regional Youth Fellowship': '區域青年團契',
+      'Post-College and Above': '大專以上／社青',
+      'Meals Needed': '餐點需求',
+      'Friday Dinner': '週五晚餐',
+      'Saturday Breakfast': '週六早餐',
+      'Saturday Lunch': '週六午餐',
+      'Saturday Dinner': '週六晚餐',
+      'Sunday Breakfast': '週日早餐',
+      'Sunday Lunch': '週日午餐',
+      'I do not need any meals': '我不需要任何餐點',
+      'Will you need local transportation to off-site fellowship venue(s)?': '活動期間是否需要往返會外團契場地的當地接駁交通？',
+      'I will arrange my own ride': '我將自行安排交通',
+      'Additional Comments': '其他補充說明'
     }
   };
   
@@ -5357,7 +6922,6 @@ function runFieldAudit() {
     pendingSheet.getRange(pendingSheet.getLastRow() + 1, 1, rowsToAppend.length, 4).setValues(rowsToAppend);
   }
   
-  invalidateConfigCache();
   SpreadsheetApp.getUi().alert(`Field Audit Complete!\n\nDiscovered ${newFieldKeys.length} new custom fields.\nThey have been logged in the "Pending Fields" tab for your review.`);
 }
 
@@ -5376,18 +6940,20 @@ function masterFormLifecycleCron() {
     const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
     const now = new Date().getTime();
     let changed = false;
+    const concludedIds = [];
 
     // Cache project triggers once to avoid redundant API quota usage
     const allTriggers = ScriptApp.getProjectTriggers();
 
     for (const formId in formsToMonitor) {
-      const config = normalizeMonitoredConfig(formsToMonitor[formId]);
-      // Fast-path skip: If event is already auto-closed, trigger released, and event end date is > 14 days ago, skip opening form
-      const endThresholdTime = config.end || config.eventStart;
-      if (config.isAutoClosed && config.triggerReleased && endThresholdTime && (now - endThresholdTime > 14 * 24 * 60 * 60 * 1000)) {
-        continue;
-      }
+      const config = formsToMonitor[formId];
       try {
+        // Event has concluded (end of event day + 1 day): archive after the loop.
+        // Form is already closed by the registration/event-start rules, so no re-close.
+        if (isEventConcluded_(config, now)) {
+          concludedIds.push(formId);
+          continue;
+        }
         const form = FormApp.openById(formId);
         
         // Automated Closing Check: If registration end date has passed, ensure form is closed but keep in monitoring
@@ -5399,15 +6965,13 @@ function masterFormLifecycleCron() {
               form.setAcceptingResponses(false);
             } catch(e) {}
           }
-          if (!config.isAutoClosed) {
-            config.isAutoClosed = true;
-            changed = true;
-          }
+          config.isAutoClosed = true;
         }
 
-        // Trigger Quota Management [V2.9.2]: Auto-release onFormSubmit triggers 14 days after registration closes
-        // to prevent exceeding the Apps Script limit of 20 project triggers
-        const triggerReleaseThreshold = config.end ? (config.end + 14 * 24 * 60 * 60 * 1000) : null;
+        // Trigger Quota Management [V3.0.3]: Keep onFormSubmit triggers active until the event concludes
+        // (archiveMonitoredEventInternal_ releases the trigger 1 day after eventEnd).
+        // Only fall back to Registration Close + 14 days when eventEnd is not configured.
+        const triggerReleaseThreshold = (!config.eventEnd && config.end) ? (config.end + 14 * 24 * 60 * 60 * 1000) : null;
         if (triggerReleaseThreshold && now > triggerReleaseThreshold && !config.triggerReleased) {
           let targetSheetId = config.sheetId;
           if (!targetSheetId) {
@@ -5467,7 +7031,6 @@ function masterFormLifecycleCron() {
             }
           }
         }
-        formsToMonitor[formId] = config;
       } catch (e) {
         const errMsg = String(e.message || e).toLowerCase();
         // Only delete from monitoring if Google explicitly confirms the form no longer exists
@@ -5482,8 +7045,21 @@ function masterFormLifecycleCron() {
     }
     
     if (changed) {
-      saveFormsToMonitor(formsToMonitor, props);
+      props.setProperty('FormsToMonitor', JSON.stringify(formsToMonitor));
     }
+
+    // Archive events that have concluded (marks "Archived" in System Log, releases trigger)
+    concludedIds.forEach(function(id) {
+      try {
+        archiveMonitoredEventInternal_(id, { skipClose: true });
+        Logger.log(`Auto-archived concluded event (Form ID: ${id})`);
+      } catch (archErr) {
+        Logger.log(`Failed to auto-archive ${id}: ${archErr.message}`);
+      }
+    });
+
+    // Reconcile any concluded System Log rows whose Archive Status is still blank
+    reconcileConcludedSystemLogRows_(props, now);
   } finally {
     lock.releaseLock();
   }
@@ -5657,7 +7233,7 @@ function fetchSmartChipUrlsFromSheetsApi(ss, sheetName, startRow, endRow, col) {
     const ssId = ss.getId();
     const colLetter = getColumnLetter(col);
     const rangeA1 = `'${sheetName.replace(/'/g, "''")}'!${colLetter}${startRow}:${colLetter}${endRow}`;
-    const endpoint = `https://sheets.googleapis.com/v4/spreadsheets/${ssId}?ranges=${encodeURIComponent(rangeA1)}&fields=sheets(data(rowData(values(chipRuns))))`;
+    const endpoint = `https://sheets.googleapis.com/v4/spreadsheets/${ssId}?ranges=${encodeURIComponent(rangeA1)}&fields=sheets(data(rowData(values(hyperlink,chipRuns))))`;
 
     const token = ScriptApp.getOAuthToken();
     const res = UrlFetchApp.fetch(endpoint, {
@@ -5672,12 +7248,16 @@ function fetchSmartChipUrlsFromSheetsApi(ss, sheetName, startRow, endRow, col) {
         for (let i = 0; i < rowData.length; i++) {
           const rowNum = startRow + i;
           const cellVals = rowData[i]?.values?.[0];
-          if (cellVals && cellVals.chipRuns && Array.isArray(cellVals.chipRuns)) {
-            for (const run of cellVals.chipRuns) {
-              const uri = run.chip?.richLinkProperties?.uri;
-              if (uri && uri.startsWith("http")) {
-                urlMap[rowNum] = uri;
-                break;
+          if (cellVals) {
+            if (cellVals.hyperlink && cellVals.hyperlink.startsWith("http")) {
+              urlMap[rowNum] = cellVals.hyperlink;
+            } else if (cellVals.chipRuns && Array.isArray(cellVals.chipRuns)) {
+              for (const run of cellVals.chipRuns) {
+                const uri = run.chip?.richLinkProperties?.uri;
+                if (uri && uri.startsWith("http")) {
+                  urlMap[rowNum] = uri;
+                  break;
+                }
               }
             }
           }
@@ -5694,7 +7274,7 @@ function fetchSmartChipUrlsFromSheetsApi(ss, sheetName, startRow, endRow, col) {
 
 /**
  * Robustly resolves the target event response spreadsheet URL from a System Log row.
- * Handles Smart Chips, plain URLs, Drive file name searches, and folder lookups.
+ * Handles Smart Chips, plain URLs, Drive file name searches across all shared drives, and folder lookups.
  *
  * @param {GoogleAppsScript.Spreadsheet.Sheet} logSheet
  * @param {number} rowNum
@@ -5731,19 +7311,21 @@ function resolveUrlFromRowData(logSheet, rowNum, rowContext) {
     return cellVal;
   }
 
-  // 4. If cellVal is a file name (Smart Chip display text), search DriveApp by exact name
+  // 4. If cellVal is a file name (Smart Chip display text), search Drive across My Drive and Shared Drives
   if (cellVal) {
     try {
-      const files = DriveApp.getFilesByName(cellVal);
-      while (files.hasNext()) {
-        const f = files.next();
-        if (f.getMimeType() === MimeType.GOOGLE_SHEETS) {
-          return f.getUrl();
-        }
+      const cleanName = cellVal.replace(/'/g, "\\'");
+      const searchRes = DriveApp.searchFiles(`title = '${cleanName}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`);
+      if (searchRes.hasNext()) {
+        return searchRes.next().getUrl();
       }
-      const filesAny = DriveApp.getFilesByName(cellVal);
+      const filesAny = DriveApp.searchFiles(`title = '${cleanName}' and trashed = false`);
       if (filesAny.hasNext()) {
         return filesAny.next().getUrl();
+      }
+      const files = DriveApp.getFilesByName(cellVal);
+      if (files.hasNext()) {
+        return files.next().getUrl();
       }
     } catch (e) {
       Logger.log("Drive file search error: " + e.message);
@@ -5759,8 +7341,14 @@ function resolveUrlFromRowData(logSheet, rowNum, rowContext) {
       if (folderMatch) {
         folder = DriveApp.getFolderById(folderMatch[1]);
       } else {
-        const folders = DriveApp.getFoldersByName(folderVal);
-        if (folders.hasNext()) folder = folders.next();
+        const cleanFolder = folderVal.replace(/'/g, "\\'");
+        const folderSearch = DriveApp.searchFolders(`title = '${cleanFolder}' and trashed = false`);
+        if (folderSearch.hasNext()) {
+          folder = folderSearch.next();
+        } else {
+          const folders = DriveApp.getFoldersByName(folderVal);
+          if (folders.hasNext()) folder = folders.next();
+        }
       }
       if (folder) {
         const sheetFiles = folder.getFilesByType(MimeType.GOOGLE_SHEETS);
@@ -6096,9 +7684,9 @@ function upgradeExistingSheet() {
   const ss = resolveTargetEventSpreadsheet(ui, 'Upgrade Existing Sheet (Full Sync)');
   if (!ss) return;
   
-  const responsesSheet = findResponsesSheet(ss);
+  const responsesSheet = ss.getSheetByName('Form Responses 1');
   if (!responsesSheet) {
-    ui.alert('Error', `Could not find Form Responses tab in "${ss.getName()}". Is this a valid Google Forms response sheet?`, ui.ButtonSet.OK);
+    ui.alert('Error', `Could not find "Form Responses 1" tab in "${ss.getName()}". Is this a valid Google Forms response sheet?`, ui.ButtonSet.OK);
     return;
   }
   
@@ -6167,7 +7755,7 @@ function upgradeExistingSheet() {
     }
   }
 
-  const oldNames = ['Logistics', 'Lodging', 'Pickup', 'Drop-Off', 'Summary Dashboard', 'Airport Summary'];
+  const oldNames = ['Logistics', 'Lodging', 'Daily Lodging Schedule', 'Pickup', 'Drop-Off', 'Summary Dashboard', 'Airport Summary'];
   oldNames.forEach(name => {
     const s = ss.getSheetByName(name);
     if (s) {
@@ -6190,6 +7778,7 @@ function upgradeExistingSheet() {
   
   // 3. Create Summary Dashboard
   setupSummaryDashboard(ss, selectedNames);
+  setupDailyLodgingScheduleSheet(ss, selectedNames);
 
   // 4. Create Pickup & Drop-Off Sheets
   const { pickupSheet, dropoffSheet } = setupTransportationSheets(ss);
@@ -6353,6 +7942,8 @@ function upgradeExistingSheet() {
               else if (lHeader === "Age Group" && hLower.includes("age group")) mappedValue = val;
               else if (lHeader === "Local Church/Place of Worship" && (hLower.includes("local church") || hLower.includes("fellowship"))) mappedValue = val;
               else if (lHeader === "Staying at Host Church?" && isStayingAtChurchField(respHeader)) mappedValue = val;
+              else if (lHeader === "Arrival Date" && (hLower.includes("arrival date") || hLower.includes("抵達日期"))) mappedValue = val;
+              else if (lHeader === "Departure Date" && (hLower.includes("departure date") || hLower.includes("出發日期"))) mappedValue = val;
               else if (lHeader === "Lodging Before" && hLower.includes("lodging before")) mappedValue = val;
               else if (lHeader === "Lodging After" && hLower.includes("lodging after")) mappedValue = val;
               else if (lHeader === "Exact Lodging Dates" && (hLower.includes("exact dates") || hLower.includes("exact lodging dates"))) mappedValue = val;
@@ -6437,6 +8028,7 @@ function syncLodgingAndRoomsMenu() {
  */
 function syncLodgingAndRoomsByFormId(formId) {
   if (!formId) throw new Error("No event selected.");
+  assertCallerCanAccessEvent_(formId);
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
   const cfg = formsToMonitor[formId];
@@ -6457,6 +8049,7 @@ function syncLodgingAndRoomsByFormId(formId) {
  */
 function rebuildSummaryDashboardByFormId(formId) {
   if (!formId) throw new Error("No event selected.");
+  assertCallerCanAccessEvent_(formId);
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
   const cfg = formsToMonitor[formId];
@@ -6471,14 +8064,15 @@ function rebuildSummaryDashboardByFormId(formId) {
     targetSs = SpreadsheetApp.openById(destId);
   }
 
-  const responsesSheet = findResponsesSheet(targetSs);
+  const responsesSheet = targetSs.getSheetByName("Form Responses 1");
   if (!responsesSheet) {
-    throw new Error(`Could not find responses tab in "${targetSs.getName()}".`);
+    throw new Error(`Could not find "Form Responses 1" tab in "${targetSs.getName()}".`);
   }
 
   const respData = responsesSheet.getDataRange().getDisplayValues();
   const selectedNames = respData.length > 0 ? respData[0].map(h => String(h).trim()).filter(Boolean) : [];
   setupSummaryDashboard(targetSs, selectedNames);
+  setupDailyLodgingScheduleSheet(targetSs, selectedNames);
   return { success: true, message: `Successfully rebuilt the "Summary Dashboard" tab for "${targetSs.getName()}"!` };
 }
 
@@ -6487,9 +8081,9 @@ function rebuildSummaryDashboardByFormId(formId) {
  * Preserves existing Room Inventory rows and migrates any Room Assignments from Logistics or Lodging.
  */
 function syncLodgingAndRoomsForSheet(targetSs) {
-  const responsesSheet = findResponsesSheet(targetSs);
+  const responsesSheet = targetSs.getSheetByName("Form Responses 1");
   if (!responsesSheet) {
-    return { success: false, message: 'Could not find Form Responses tab in this spreadsheet.' };
+    return { success: false, message: 'Could not find "Form Responses 1" tab in this spreadsheet.' };
   }
 
   const respData = responsesSheet.getDataRange().getDisplayValues();
@@ -6539,19 +8133,17 @@ function syncLodgingAndRoomsForSheet(targetSs) {
     const bldgIdx = ldH.indexOf("Building");
     const bedIdx = ldH.indexOf("Bed / Spot");
     const notesIdx = ldH.indexOf("Lodging Notes");
-    const statusIdx = ldH.indexOf("Status");
 
     for (let r = 1; r < ldVals.length; r++) {
       const row = ldVals[r];
       const emailKey = emailIdx !== -1 ? String(row[emailIdx] || "").trim().toLowerCase() : "";
       const nameKey = (firstIdx !== -1 && lastIdx !== -1) ?
         `${String(row[firstIdx] || "").trim().toLowerCase()}_${String(row[lastIdx] || "").trim().toLowerCase()}` : "";
-      const prev = (emailKey && savedLodgingMap[emailKey]) || (nameKey && savedLodgingMap[nameKey]) || { room: "", building: "", bedSpot: "", lodgingNotes: "", status: "" };
+      const prev = (emailKey && savedLodgingMap[emailKey]) || (nameKey && savedLodgingMap[nameKey]) || { room: "", building: "", bedSpot: "", lodgingNotes: "" };
       if (roomIdx !== -1 && row[roomIdx]) prev.room = String(row[roomIdx]).trim();
       if (bldgIdx !== -1 && row[bldgIdx]) prev.building = String(row[bldgIdx]).trim();
       if (bedIdx !== -1 && row[bedIdx]) prev.bedSpot = String(row[bedIdx]).trim();
       if (notesIdx !== -1 && row[notesIdx]) prev.lodgingNotes = String(row[notesIdx]).trim();
-      if (statusIdx !== -1 && row[statusIdx]) prev.status = String(row[statusIdx]).trim();
       if (emailKey) savedLodgingMap[emailKey] = prev;
       if (nameKey) savedLodgingMap[nameKey] = prev;
     }
@@ -6591,33 +8183,14 @@ function syncLodgingAndRoomsForSheet(targetSs) {
 
       if (!emailRecipient && firstName === "Registrant" && !lastName) continue;
 
-      let medConsent = "";
-      let emailStat = "";
-      for (const h in responses) {
-        const hl = h.toLowerCase();
-        if (hl.includes("medical consent") || hl.includes("liability release")) medConsent = String(responses[h][0] || "").trim();
-        if (hl === "email status") emailStat = String(responses[h][0] || "").trim();
-      }
-
-      if (medConsent.toLowerCase().startsWith("no") || emailStat.startsWith("Rejected")) {
-        continue;
-      }
-
       const needsLodging = hasStayingQuestion ? isStayingAtChurchResponse(stayingAnswer) : true;
       if (!needsLodging) continue;
-
-      const keyEmail = emailRecipient.toLowerCase().trim();
-      const keyName = `${firstName.toLowerCase().trim()}_${lastName.toLowerCase().trim()}`;
-      const saved = savedLodgingMap[keyName] || savedLodgingMap[keyEmail] || { room: "", building: "", bedSpot: "", lodgingNotes: "", status: "" };
-
-      const isWait = emailStat.startsWith("Waitlist");
-      const assignedStatus = (saved.status && saved.status.toUpperCase() === "CANCELLED") ? "CANCELLED" : (isWait ? "WAITLISTED" : (saved.status || "Active"));
 
       const newLodgRowData = [];
       for (let i = 0; i < lodgAutoColCount; i++) {
         const lHeader = lodgHeaders[i];
         if (lHeader === "Status") {
-          newLodgRowData.push(assignedStatus);
+          newLodgRowData.push("Active");
           continue;
         }
         let mappedValue = "";
@@ -6636,6 +8209,8 @@ function syncLodgingAndRoomsForSheet(targetSs) {
             else if (lHeader === "Age Group" && hLower.includes("age group")) mappedValue = val;
             else if (lHeader === "Local Church/Place of Worship" && (hLower.includes("local church") || hLower.includes("fellowship"))) mappedValue = val;
             else if (lHeader === "Staying at Host Church?" && isStayingAtChurchField(respHeader)) mappedValue = val;
+            else if (lHeader === "Arrival Date" && (hLower.includes("arrival date") || hLower.includes("抵達日期"))) mappedValue = val;
+            else if (lHeader === "Departure Date" && (hLower.includes("departure date") || hLower.includes("出發日期"))) mappedValue = val;
             else if (lHeader === "Lodging Before" && hLower.includes("lodging before")) mappedValue = val;
             else if (lHeader === "Lodging After" && hLower.includes("lodging after")) mappedValue = val;
             else if (lHeader === "Exact Lodging Dates" && (hLower.includes("exact dates") || hLower.includes("exact lodging dates"))) mappedValue = val;
@@ -6647,6 +8222,9 @@ function syncLodgingAndRoomsForSheet(targetSs) {
         newLodgRowData.push(formatSheetTextValue(mappedValue, lHeader === "Phone"));
       }
 
+      const keyEmail = emailRecipient.toLowerCase().trim();
+      const keyName = `${firstName.toLowerCase().trim()}_${lastName.toLowerCase().trim()}`;
+      const saved = savedLodgingMap[keyName] || savedLodgingMap[keyEmail] || { room: "", building: "", bedSpot: "", lodgingNotes: "" };
       if (saved.room) migratedRoomCount++;
 
       const bldgCell = getBuildingLookupFormula();
@@ -6669,6 +8247,7 @@ function syncLodgingAndRoomsForSheet(targetSs) {
 
   // Refresh Summary Dashboard so Room Inventory, Check-In, and Change Log metrics are included
   setupSummaryDashboard(targetSs, selectedNames);
+  setupDailyLodgingScheduleSheet(targetSs, selectedNames);
 
   return {
     success: true,
@@ -6700,9 +8279,9 @@ function syncCheckInAndChangeLogMenu() {
  * Preserves existing Checked In / Welcome Gift checkboxes, Check-In Notes, and Change Log history.
  */
 function syncCheckInAndChangeLogForSheet(targetSs) {
-  const responsesSheet = findResponsesSheet(targetSs);
+  const responsesSheet = targetSs.getSheetByName("Form Responses 1");
   if (!responsesSheet) {
-    return { success: false, message: 'Could not find Form Responses tab in this spreadsheet.' };
+    return { success: false, message: 'Could not find "Form Responses 1" tab in this spreadsheet.' };
   }
 
   const respData = responsesSheet.getDataRange().getDisplayValues();
@@ -6780,14 +8359,14 @@ function syncCheckInAndChangeLogForSheet(targetSs) {
       const ciRow = [
         saved.checkedIn,
         saved.welcomeGift,
-        formatSheetTextValue(lastName),
-        formatSheetTextValue(firstName),
-        formatSheetTextValue(localChurch),
-        formatSheetTextValue(arrivalSummary),
+        lastName,
+        firstName,
+        localChurch,
+        arrivalSummary,
         getCheckInRoomLookupFormula(),
         getCheckInGroupLookupFormula(),
-        formatSheetTextValue(saved.notes),
-        formatSheetTextValue(emailRecipient)
+        saved.notes,
+        emailRecipient
       ];
 
       if (recordIndexMap[compositeKey] !== undefined) {
@@ -6865,6 +8444,7 @@ function importHostChurchRoomsMenu() {
  */
 function importHostChurchRoomsForEvent(formId, sourceUrlInput) {
   if (!formId) throw new Error("No event selected.");
+  assertCallerCanAccessEvent_(formId);
   if (!sourceUrlInput || !String(sourceUrlInput).trim()) {
     throw new Error("Please enter the Google Sheet URL (or tab name) of the Host Church's room sheet.");
   }
@@ -6905,7 +8485,7 @@ function importHostChurchRoomsForEvent(formId, sourceUrlInput) {
 function importHostChurchRoomsToSheet(targetSs, sourceUrl, optionalTabName) {
   const sourceSs = (sourceUrl && sourceUrl !== targetSs.getUrl()) ? SpreadsheetApp.openByUrl(sourceUrl) : targetSs;
   const systemSheetNames = new Set([
-    "Form Responses 1", "Participants", "Logistics", "Lodging", "Room Inventory",
+    "Form Responses 1", "Participants", "Logistics", "Lodging", "Daily Lodging Schedule", "Room Inventory",
     "Pickup", "Drop-Off", "Summary Dashboard", "Airport Summary", "System Log"
   ]);
 
@@ -7049,9 +8629,9 @@ function syncLogisticsStayingAtChurchMenu() {
 }
 
 function syncLogisticsStayingAtChurchColumn(targetSs) {
-  const responsesSheet = findResponsesSheet(targetSs);
+  const responsesSheet = targetSs.getSheetByName("Form Responses 1");
   if (!responsesSheet) {
-    return { success: false, message: 'Could not find Form Responses tab in this spreadsheet.' };
+    return { success: false, message: 'Could not find "Form Responses 1" tab in this spreadsheet.' };
   }
   
   const respData = responsesSheet.getDataRange().getDisplayValues();
@@ -7277,12 +8857,26 @@ function syncLogisticsStayingAtChurchColumn(targetSs) {
 /**
  * Web App GET endpoint. Provides health check and diagnostic status.
  */
+/**
+ * Web App GET endpoint. Serves the USGA Event Registration Portal (WebAppUI.html),
+ * or returns JSON health status when ?health=1 or ?format=json is passed.
+ */
 function doGet(e) {
-  return ContentService.createTextOutput(JSON.stringify({
-    service: "USGA Event Registration Delegated Execution API",
-    status: "online",
-    timestamp: new Date().toISOString()
-  })).setMimeType(ContentService.MimeType.JSON);
+  if (e && e.parameter && (e.parameter.health === '1' || e.parameter.format === 'json')) {
+    return ContentService.createTextOutput(JSON.stringify({
+      service: "USGA Event Registration Portal & Delegated Execution API",
+      status: "online",
+      timestamp: new Date().toISOString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  const ctx = getWebAppContext();
+  const template = HtmlService.createTemplateFromFile('WebAppUI');
+  template.userContextJson = JSON.stringify(ctx);
+  template.defaultLogoUrl = ctx.defaultLogoUrl;
+  return template.evaluate()
+    .setTitle('USGA Event Registration Portal')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /**
@@ -7323,9 +8917,6 @@ function doPost(e) {
 
     // 2. Validate coordinator identity
     const sessionCaller = Session.getActiveUser().getEmail().toLowerCase().trim();
-    if (sessionCaller && !sessionCaller.endsWith(domainSuffix)) {
-      throw new Error(`Unauthorized: Caller (${sessionCaller}) is not authorized.`);
-    }
     const coordEmail = String(payload.coordinatorEmail || sessionCaller || "").trim().toLowerCase();
     if (!coordEmail) {
       throw new Error("Unauthorized: Coordinator email is missing.");
@@ -7355,10 +8946,6 @@ function doPost(e) {
  */
 function configureDelegatedWebApp() {
   const ui = SpreadsheetApp.getUi();
-  if (!isAuthorizedAdmin()) {
-    ui.alert('Access Denied', 'You do not have administrative privileges to configure Web App settings.', ui.ButtonSet.OK);
-    return;
-  }
   const props = PropertiesService.getScriptProperties();
   const currentUrl = props.getProperty('DELEGATED_WEB_APP_URL') || '';
   
@@ -7389,9 +8976,9 @@ function rebuildSummaryDashboardMenu() {
   const targetSs = resolveTargetEventSpreadsheet(ui, 'Rebuild Summary Dashboard for Event Sheet');
   if (!targetSs) return;
 
-  const responsesSheet = findResponsesSheet(targetSs);
+  const responsesSheet = targetSs.getSheetByName("Form Responses 1");
   if (!responsesSheet) {
-    ui.alert('Error', `Could not find Form Responses tab in "${targetSs.getName()}".`, ui.ButtonSet.OK);
+    ui.alert('Error', `Could not find "Form Responses 1" tab in "${targetSs.getName()}".`, ui.ButtonSet.OK);
     return;
   }
 
@@ -7399,5 +8986,957 @@ function rebuildSummaryDashboardMenu() {
   const selectedNames = respData.length > 0 ? respData[0].map(h => String(h).trim()).filter(Boolean) : [];
 
   setupSummaryDashboard(targetSs, selectedNames);
+  setupDailyLodgingScheduleSheet(targetSs, selectedNames);
   ui.alert('Success', `Successfully rebuilt the "Summary Dashboard" tab for "${targetSs.getName()}" with modern resilient formulas!`, ui.ButtonSet.OK);
+}
+
+
+// =======================================================================
+// MASTER EVENT REGISTRATION DASHBOARD (NON-INTERFERING)
+// =======================================================================
+
+const DASHBOARD_SHEET_NAME_ = "Dashboard";
+const DASHBOARD_ARCHIVE_CACHE_KEY_ = "DASHBOARD_ARCHIVE_CACHE_V2";
+const DASHBOARD_LOCK_TS_KEY_ = "DASHBOARD_REFRESH_LOCK_TS";
+const DASHBOARD_LOCK_TTL_MS_ = 5 * 60 * 1000; // 5-minute stale lock expiry
+
+/**
+ * Menu wrapper to manually refresh the Master Event Dashboard with UI feedback.
+ */
+function refreshMasterEventDashboardMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const result = refreshMasterEventDashboard();
+  if (result && result.skipped) {
+    ui.alert('Dashboard Refresh In Progress', 'Another dashboard refresh is currently running. Please wait a moment and try again.', ui.ButtonSet.OK);
+    return;
+  }
+  if (result && result.error) {
+    ui.alert('Dashboard Refresh Error', result.error, ui.ButtonSet.OK);
+    return;
+  }
+  ui.alert(
+    'Dashboard Refreshed',
+    `Updated "${DASHBOARD_SHEET_NAME_}" with ${result.activeCount} active/upcoming and ${result.archivedCount} archived events.`,
+    ui.ButtonSet.OK
+  );
+}
+
+/**
+ * Installs a single 6-hour time-based trigger for refreshMasterEventDashboard.
+ * Infrequent compared to TransportationSync (15 min) and Lifecycle Cron (1 hr)
+ * and removes any duplicate dashboard triggers first.
+ */
+function installDashboardTriggerMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const triggers = ScriptApp.getProjectTriggers();
+  let removed = 0;
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'refreshMasterEventDashboard') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  ScriptApp.newTrigger('refreshMasterEventDashboard')
+    .timeBased()
+    .everyHours(6)
+    .create();
+
+  ui.alert(
+    'Dashboard Auto-Refresh Installed',
+    `Configured "refreshMasterEventDashboard" to run automatically every 6 hours.${removed > 0 ? ` (Replaced ${removed} existing trigger(s).)` : ''}`,
+    ui.ButtonSet.OK
+  );
+}
+
+/**
+ * Clears the archived event snapshot cache and immediately rebuilds the Dashboard.
+ */
+function resetDashboardArchiveCacheMenu() {
+  const ui = SpreadsheetApp.getUi();
+  clearDashboardArchiveCache_(PropertiesService.getScriptProperties());
+  const result = refreshMasterEventDashboard();
+  if (result && result.error) {
+    ui.alert('Dashboard Rebuild Error', result.error, ui.ButtonSet.OK);
+    return;
+  }
+  ui.alert(
+    'Dashboard Rebuilt',
+    `Cleared archived event cache and rebuilt "${DASHBOARD_SHEET_NAME_}" (${result.activeCount} active/upcoming, ${result.archivedCount} archived).`,
+    ui.ButtonSet.OK
+  );
+}
+
+/**
+ * Main entry point (called manually or by 6-hour time-based trigger) to refresh
+ * the Master Event Registration Dashboard in the master workbook.
+ *
+ * Non-interference guarantees:
+ *  - Never acquires LockService.getScriptLock(), so form submissions, lifecycle cron,
+ *    and transportation sync are never blocked.
+ *  - Strictly read-only on System Log, FormsToMonitor, and all event Forms/Response Sheets.
+ *  - Caches finalized metrics for Archived events so historical sheets are never re-opened.
+ */
+function refreshMasterEventDashboard() {
+  const props = PropertiesService.getScriptProperties();
+  const nowMs = Date.now();
+
+  // Lightweight property-based mutex to prevent overlapping dashboard runs
+  const existingLockTs = Number(props.getProperty(DASHBOARD_LOCK_TS_KEY_) || "0");
+  if (existingLockTs && (nowMs - existingLockTs) < DASHBOARD_LOCK_TTL_MS_) {
+    Logger.log("refreshMasterEventDashboard skipped: another refresh is in progress.");
+    return { skipped: true };
+  }
+  props.setProperty(DASHBOARD_LOCK_TS_KEY_, String(nowMs));
+
+  try {
+    let masterSs = SpreadsheetApp.getActiveSpreadsheet();
+    if (!masterSs) {
+      const masterId = props.getProperty('MASTER_SPREADSHEET_ID') || "1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0";
+      masterSs = SpreadsheetApp.openById(masterId);
+    }
+    if (!masterSs) {
+      return { error: "Could not open master spreadsheet." };
+    }
+
+    const logSheet = masterSs.getSheetByName("System Log");
+    if (!logSheet || logSheet.getLastRow() <= 1) {
+      return { error: "No event records found in 'System Log'." };
+    }
+
+    const logData = logSheet.getDataRange().getValues();
+    const headers = logData[0].map(h => String(h).trim());
+
+    const colIdx = {
+      timestamp: headers.indexOf("Timestamp"),
+      templateName: headers.indexOf("Template Name"),
+      eventYear: headers.indexOf("Event Year"),
+      coordinator: headers.indexOf("Coordinator"),
+      eventTitle: headers.indexOf("Event Title"),
+      sendAs: headers.indexOf("Send-As Mailbox"),
+      formUrl: headers.indexOf("Form URL"),
+      respUrl: headers.indexOf("Response Sheet URL"),
+      folderUrl: headers.indexOf("Drive Folder URL"),
+      archiveStatus: headers.indexOf("Archive Status"),
+      regOpen: headers.indexOf("Registration Open"),
+      regClose: headers.indexOf("Registration Close"),
+      eventStart: headers.indexOf("Event Start Date"),
+      eventEnd: headers.indexOf("Event End Date")
+    };
+
+    // Extract Smart Chip URLs from System Log (read-only)
+    const respUrlMap = colIdx.respUrl !== -1
+      ? fetchSmartChipUrlsFromSheetsApi(masterSs, "System Log", 2, logData.length, colIdx.respUrl + 1)
+      : {};
+    const folderUrlMap = colIdx.folderUrl !== -1
+      ? fetchSmartChipUrlsFromSheetsApi(masterSs, "System Log", 2, logData.length, colIdx.folderUrl + 1)
+      : {};
+    const formUrlMap = colIdx.formUrl !== -1
+      ? fetchSmartChipUrlsFromSheetsApi(masterSs, "System Log", 2, logData.length, colIdx.formUrl + 1)
+      : {};
+
+    // Read FormsToMonitor read-only for capacity caps (max) and resolved form IDs
+    const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+    const monitorBySheetId = {};
+    const monitorByTitle = {};
+    for (const fId in formsToMonitor) {
+      const cfg = formsToMonitor[fId] || {};
+      const cfgSheetId = cfg.sheetId || extractDriveIdFromUrl_(cfg.sheetUrl, "spreadsheet");
+      if (cfgSheetId) monitorBySheetId[cfgSheetId] = { formId: fId, config: cfg };
+      if (cfg.title) monitorByTitle[String(cfg.title).trim().toLowerCase()] = { formId: fId, config: cfg };
+    }
+
+    const archiveCache = loadDashboardArchiveCache_(props);
+    let archiveCacheDirty = false;
+
+    const tz = masterSs.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+    const activeEvents = [];
+    const archivedEvents = [];
+
+    for (let r = 1; r < logData.length; r++) {
+      const row = logData[r];
+      const rawTitle = colIdx.eventTitle !== -1 ? String(row[colIdx.eventTitle] || "").trim() : "";
+      const templateName = colIdx.templateName !== -1 ? String(row[colIdx.templateName] || "").trim() : "";
+      if (!rawTitle && !templateName) continue;
+
+      const eventTitle = (rawTitle && !rawTitle.includes("@")) ? rawTitle : (templateName || `Event ${r}`);
+      const eventYear = colIdx.eventYear !== -1 ? String(row[colIdx.eventYear] || "").trim() : "";
+      const sendAs = colIdx.sendAs !== -1 ? String(row[colIdx.sendAs] || "").trim() : "";
+      const coordFallback = colIdx.coordinator !== -1 ? String(row[colIdx.coordinator] || "").trim() : "";
+      const coordinator = sendAs || coordFallback || "us.events@tjc.org";
+
+      const rawFormUrl = colIdx.formUrl !== -1 ? String(row[colIdx.formUrl] || "").trim() : "";
+      const formUrl = formUrlMap[r + 1] || rawFormUrl;
+
+      const rawRespUrl = colIdx.respUrl !== -1 ? String(row[colIdx.respUrl] || "").trim() : "";
+      let respUrl = respUrlMap[r + 1] || "";
+      if (!respUrl || !respUrl.startsWith("http")) {
+        if (colIdx.respUrl !== -1) {
+          respUrl = extractSheetUrlFromCell(logSheet.getRange(r + 1, colIdx.respUrl + 1)) || respUrl;
+        }
+      }
+      if (!respUrl || !respUrl.startsWith("http")) {
+        respUrl = resolveUrlFromRowData(logSheet, r + 1, {
+          headers: headers,
+          rowVals: row,
+          urlMap: respUrlMap
+        }) || rawRespUrl;
+      }
+      let sheetId = extractDriveIdFromUrl_(respUrl, "spreadsheet");
+
+      const monitorEntryPre = (sheetId && monitorBySheetId[sheetId])
+        || monitorByTitle[eventTitle.toLowerCase()]
+        || null;
+      if (!sheetId && monitorEntryPre && monitorEntryPre.config && monitorEntryPre.config.sheetId) {
+        sheetId = monitorEntryPre.config.sheetId;
+      }
+
+      const rawFolderUrl = colIdx.folderUrl !== -1 ? String(row[colIdx.folderUrl] || "").trim() : "";
+      let folderUrl = folderUrlMap[r + 1] || "";
+      if (!folderUrl || !folderUrl.startsWith("http")) {
+        if (colIdx.folderUrl !== -1) {
+          folderUrl = extractSheetUrlFromCell(logSheet.getRange(r + 1, colIdx.folderUrl + 1)) || folderUrl;
+        }
+      }
+      if ((!folderUrl || !folderUrl.startsWith("http")) && sheetId) {
+        try {
+          const parents = DriveApp.getFileById(sheetId).getParents();
+          if (parents.hasNext()) {
+            folderUrl = parents.next().getUrl();
+          }
+        } catch (pErr) {}
+      }
+      if ((!folderUrl || !folderUrl.startsWith("http")) && rawFolderUrl) {
+        if (rawFolderUrl.startsWith("http")) {
+          folderUrl = rawFolderUrl;
+        } else {
+          try {
+            const cleanFolderName = rawFolderUrl.replace(/'/g, "\\'");
+            const folders = DriveApp.searchFolders(`title = '${cleanFolderName}' and trashed = false`);
+            if (folders.hasNext()) {
+              folderUrl = folders.next().getUrl();
+            }
+          } catch (fSearchErr) {}
+        }
+      }
+      if (folderUrl && !String(folderUrl).startsWith("http")) {
+        folderUrl = "";
+      }
+
+      const archiveStatusVal = colIdx.archiveStatus !== -1 ? String(row[colIdx.archiveStatus] || "").trim().toLowerCase() : "";
+      const isArchived = archiveStatusVal === "archived";
+
+      const regOpenMs = colIdx.regOpen !== -1 ? parseLogDateToTimestamp(row[colIdx.regOpen]) : null;
+      const regCloseMs = colIdx.regClose !== -1 ? parseLogDateToTimestamp(row[colIdx.regClose]) : null;
+      const evStartMs = colIdx.eventStart !== -1 ? parseLogDateToTimestamp(row[colIdx.eventStart]) : null;
+      const evEndMs = colIdx.eventEnd !== -1 ? parseLogDateToTimestamp(row[colIdx.eventEnd]) : null;
+
+      const region = inferDashboardRegion_(eventTitle);
+      const eventDatesStr = formatDashboardDateRange_(evStartMs, evEndMs, tz);
+      const inferredYear = eventYear || (evStartMs ? Utilities.formatDate(new Date(evStartMs), tz, "yyyy") : "");
+
+      if (isArchived) {
+        const cacheKey = sheetId || `row_${r}_${eventTitle}`;
+        let cached = archiveCache[cacheKey];
+        if (!cached) {
+          const metrics = sheetId ? readEventSheetMetrics_(sheetId) : emptyEventMetrics_();
+          cached = {
+            title: eventTitle,
+            type: templateName,
+            year: inferredYear,
+            region: region,
+            coordinator: coordinator,
+            eventDates: eventDatesStr,
+            evEndMs: evEndMs || evStartMs || 0,
+            active: metrics.active,
+            checkedIn: metrics.checkedIn,
+            cancelled: metrics.cancelled,
+            needsPickup: metrics.needsPickup,
+            dietaryMedical: metrics.dietaryMedical,
+            folderUrl: folderUrl
+          };
+          if (sheetId && metrics.metricsOk) {
+            archiveCache[cacheKey] = cached;
+            archiveCacheDirty = true;
+          }
+        } else {
+          // Keep metadata fresh from System Log without re-opening external sheets
+          cached.title = eventTitle;
+          cached.type = templateName;
+          cached.year = inferredYear;
+          cached.region = region;
+          cached.coordinator = coordinator;
+          cached.eventDates = eventDatesStr;
+          cached.evEndMs = evEndMs || evStartMs || 0;
+          if (folderUrl) cached.folderUrl = folderUrl;
+        }
+        archivedEvents.push(cached);
+        continue;
+      }
+
+      // Active / Upcoming event: resolve monitor config & live metrics
+      const monitorEntry = (sheetId && monitorBySheetId[sheetId])
+        || monitorByTitle[eventTitle.toLowerCase()]
+        || null;
+      const formId = (monitorEntry && monitorEntry.formId) || extractDriveIdFromUrl_(formUrl, "form");
+      const monCfg = (monitorEntry && monitorEntry.config) || {};
+      const maxCap = (monCfg.max && Number(monCfg.max) > 0) ? Number(monCfg.max) : null;
+
+      const metrics = sheetId ? readEventSheetMetrics_(sheetId) : emptyEventMetrics_();
+
+      // Check live Google Form acceptance status (read-only)
+      let formAccepting = null;
+      if (formId) {
+        try {
+          formAccepting = FormApp.openById(formId).isAcceptingResponses();
+        } catch (fErr) {
+          formAccepting = null;
+        }
+      }
+
+      const effRegOpen = regOpenMs || monCfg.start || null;
+      const effRegClose = regCloseMs || monCfg.end || null;
+      const effEvStart = evStartMs || monCfg.eventStart || null;
+      const effEvEnd = evEndMs || monCfg.eventEnd || null;
+
+      const statusInfo = computeActiveEventStatus_(
+        nowMs, effRegOpen, effRegClose, effEvStart, effEvEnd,
+        metrics.active, maxCap, formAccepting
+      );
+
+      const capacityStr = maxCap
+        ? `${metrics.active} / ${maxCap} (${Math.round((metrics.active / maxCap) * 100)}%)`
+        : "Unlimited";
+
+      activeEvents.push({
+        title: eventTitle,
+        type: templateName,
+        region: region,
+        coordinator: coordinator,
+        status: statusInfo.status,
+        regOpenStr: effRegOpen ? Utilities.formatDate(new Date(effRegOpen), tz, "MM/dd/yyyy") : "—",
+        regCloseStr: effRegClose ? Utilities.formatDate(new Date(effRegClose), tz, "MM/dd/yyyy") : "—",
+        daysLeftReg: computeDaysDeltaLabel_(nowMs, effRegClose, true),
+        eventDatesStr: formatDashboardDateRange_(effEvStart, effEvEnd, tz),
+        daysToEvent: computeDaysDeltaLabel_(nowMs, effEvStart, false),
+        active: metrics.active,
+        cancelled: metrics.cancelled,
+        waitlisted: metrics.waitlisted,
+        capacityStr: capacityStr,
+        needsPickup: metrics.needsPickup,
+        unassignedLodging: metrics.unassignedLodging !== null ? metrics.unassignedLodging : "N/A",
+        dietaryMedical: metrics.dietaryMedical,
+        formHealth: statusInfo.formHealth,
+        folderUrl: folderUrl,
+        sortKey: effRegClose || effEvStart || Number.MAX_SAFE_INTEGER
+      });
+    }
+
+    if (archiveCacheDirty) {
+      saveDashboardArchiveCache_(props, archiveCache);
+    }
+
+    // Sort active events by soonest registration close / event start; archived newest first
+    activeEvents.sort((a, b) => a.sortKey - b.sortKey);
+    archivedEvents.sort((a, b) => (b.evEndMs || 0) - (a.evEndMs || 0));
+
+    renderMasterDashboardSheet_(masterSs, activeEvents, archivedEvents, nowMs, tz);
+
+    return {
+      activeCount: activeEvents.length,
+      archivedCount: archivedEvents.length
+    };
+  } catch (err) {
+    Logger.log("refreshMasterEventDashboard error: " + (err.stack || err.message));
+    return { error: err.message };
+  } finally {
+    props.deleteProperty(DASHBOARD_LOCK_TS_KEY_);
+  }
+}
+
+/**
+ * Renders the Dashboard sheet cleanly with KPI cards, Active Events,
+ * Historical/Archived Events, and Year-over-Year & Regional Rollups.
+ */
+function renderMasterDashboardSheet_(masterSs, activeEvents, archivedEvents, nowMs, tz) {
+  let dash = masterSs.getSheetByName(DASHBOARD_SHEET_NAME_);
+  if (!dash) {
+    dash = masterSs.insertSheet(DASHBOARD_SHEET_NAME_);
+    // Place Dashboard first only on initial creation so background cron never steals focus
+    masterSs.setActiveSheet(dash);
+    masterSs.moveActiveSheet(1);
+  }
+
+  dash.setFrozenColumns(0);
+  if (dash.getMaxRows() > 0 && dash.getMaxColumns() > 0) {
+    dash.getRange(1, 1, dash.getMaxRows(), dash.getMaxColumns()).breakApart();
+  }
+  dash.clear();
+  dash.clearConditionalFormatRules();
+
+  const TOTAL_COLS = 19; // A..S
+
+  // --- Row 1: Title Banner ---
+  dash.getRange(1, 1, 1, TOTAL_COLS).merge()
+    .setValue("USGA Event Registration Master Dashboard")
+    .setBackground("#1c4587")
+    .setFontColor("#ffffff")
+    .setFontWeight("bold")
+    .setFontSize(14)
+    .setVerticalAlignment("middle")
+    .setHorizontalAlignment("left");
+  dash.setRowHeight(1, 36);
+
+  // --- Row 2: Refresh Info Bar ---
+  const refreshedAt = Utilities.formatDate(new Date(nowMs), tz, "MMM d, yyyy h:mm a z");
+  dash.getRange(2, 1, 1, TOTAL_COLS).merge()
+    .setValue(`Last Refreshed: ${refreshedAt}   |   Auto-Refresh: Every 6 Hours   |   Manual Refresh: USGA Events → Refresh Event Dashboard`)
+    .setBackground("#e8f0fe")
+    .setFontColor("#1c4587")
+    .setFontStyle("italic")
+    .setFontSize(10)
+    .setVerticalAlignment("middle");
+  dash.setRowHeight(2, 24);
+  dash.setRowHeight(3, 10);
+
+  // --- Rows 4-5: Top-Level KPI Summary Cards (6 cards x 3 cols = Cols A..R) ---
+  let openNow = 0;
+  let openingSoon = 0;
+  let preEventClosed = 0;
+  let totalActiveRegs = 0;
+  for (let i = 0; i < activeEvents.length; i++) {
+    const ev = activeEvents[i];
+    totalActiveRegs += (Number(ev.active) || 0);
+    if (ev.status === "Open" || ev.status === "Closing Soon (≤7d)" || ev.status === "Full / Waitlist") {
+      openNow++;
+    } else if (ev.status === "Scheduled") {
+      openingSoon++;
+    } else if (ev.status === "Reg Closed (Pre-Event)" || ev.status === "In Progress") {
+      preEventClosed++;
+    }
+  }
+
+  const currentYear = Utilities.formatDate(new Date(nowMs), tz, "yyyy");
+  let archivedYtd = 0;
+  let totalHistoricalRegs = 0;
+  for (let i = 0; i < archivedEvents.length; i++) {
+    const ar = archivedEvents[i];
+    totalHistoricalRegs += (Number(ar.active) || 0);
+    if (String(ar.year) === currentYear) archivedYtd++;
+  }
+
+  const kpis = [
+    { label: "Open Now", value: openNow, bg: "#e6f4ea", fg: "#137333" },
+    { label: "Opening Soon", value: openingSoon, bg: "#e8f0fe", fg: "#1967d2" },
+    { label: "Pre-Event (Reg Closed)", value: preEventClosed, bg: "#fef7e0", fg: "#b06000" },
+    { label: "Total Active Registrants", value: totalActiveRegs, bg: "#f3e8fd", fg: "#7627bb" },
+    { label: "Archived Events (YTD / All-Time)", value: `${archivedYtd} / ${archivedEvents.length}`, bg: "#f1f3f4", fg: "#3c4043" },
+    { label: "Total Historical Participants", value: totalHistoricalRegs, bg: "#e4f7fb", fg: "#007b83" }
+  ];
+
+  dash.setRowHeight(4, 22);
+  dash.setRowHeight(5, 32);
+  for (let k = 0; k < kpis.length; k++) {
+    const startCol = 1 + k * 3;
+    const card = kpis[k];
+    dash.getRange(4, startCol, 1, 3).merge()
+      .setValue(card.label)
+      .setBackground(card.bg)
+      .setFontColor("#5f6368")
+      .setFontWeight("bold")
+      .setFontSize(9)
+      .setHorizontalAlignment("center")
+      .setVerticalAlignment("middle");
+    dash.getRange(5, startCol, 1, 3).merge()
+      .setValue(card.value)
+      .setBackground(card.bg)
+      .setFontColor(card.fg)
+      .setFontWeight("bold")
+      .setFontSize(16)
+      .setHorizontalAlignment("center")
+      .setVerticalAlignment("middle");
+    dash.getRange(4, startCol, 2, 3).setBorder(true, true, true, true, false, false, "#dadce0", SpreadsheetApp.BorderStyle.SOLID);
+  }
+
+  let curRow = 7;
+
+  // --- Section 2: Active & Upcoming Events ---
+  dash.getRange(curRow, 1, 1, TOTAL_COLS).merge()
+    .setValue(`Active & Upcoming Events (${activeEvents.length})`)
+    .setBackground("#d2e3fc")
+    .setFontColor("#174ea6")
+    .setFontWeight("bold")
+    .setFontSize(11)
+    .setVerticalAlignment("middle");
+  dash.setRowHeight(curRow, 26);
+  curRow++;
+
+  const activeHeaders = [
+    "Event Title", "Event Type", "Region", "Coordinator", "Status",
+    "Reg Open", "Reg Close", "Days Left (Reg)", "Event Dates", "Days to Event",
+    "Active Registrants", "Cancelled", "Waitlisted", "Capacity (% Full)",
+    "Needs Pickup", "Unassigned Lodging", "Dietary / Medical", "Form Health", "Drive Folder"
+  ];
+  const activeHeaderRow = curRow;
+  dash.getRange(curRow, 1, 1, activeHeaders.length)
+    .setValues([activeHeaders])
+    .setBackground("#3c4043")
+    .setFontColor("#ffffff")
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center")
+    .setVerticalAlignment("middle")
+    .setWrap(true);
+  dash.setRowHeight(curRow, 28);
+  curRow++;
+
+  const activeDataStartRow = curRow;
+  if (activeEvents.length === 0) {
+    dash.getRange(curRow, 1, 1, activeHeaders.length).merge()
+      .setValue("No active or upcoming events found in System Log.")
+      .setFontStyle("italic")
+      .setFontColor("#5f6368");
+    curRow++;
+  } else {
+    const activeRows = activeEvents.map(ev => [
+      ev.title,
+      ev.type,
+      ev.region,
+      ev.coordinator,
+      ev.status,
+      ev.regOpenStr,
+      ev.regCloseStr,
+      ev.daysLeftReg,
+      ev.eventDatesStr,
+      ev.daysToEvent,
+      ev.active,
+      ev.cancelled,
+      ev.waitlisted,
+      ev.capacityStr,
+      ev.needsPickup,
+      ev.unassignedLodging,
+      ev.dietaryMedical,
+      ev.formHealth,
+      (ev.folderUrl && String(ev.folderUrl).startsWith("http")) ? `=HYPERLINK("${ev.folderUrl}", "Open Folder")` : ""
+    ]);
+    const activeRange = dash.getRange(curRow, 1, activeRows.length, activeHeaders.length);
+    activeRange.setValues(activeRows).setVerticalAlignment("middle");
+
+    // Alternating row shading & alignment
+    for (let i = 0; i < activeRows.length; i++) {
+      if (i % 2 === 1) {
+        dash.getRange(curRow + i, 1, 1, activeHeaders.length).setBackground("#f8f9fa");
+      }
+    }
+    dash.getRange(curRow, 1, activeRows.length, 1).setWrap(true);
+    dash.getRange(curRow, 3, activeRows.length, 1).setHorizontalAlignment("center");
+    dash.getRange(curRow, 5, activeRows.length, 14).setHorizontalAlignment("center");
+    dash.getRange(curRow, 19, activeRows.length, 1).setHorizontalAlignment("center");
+    activeRange.setBorder(true, true, true, true, true, true, "#e0e0e0", SpreadsheetApp.BorderStyle.SOLID);
+    curRow += activeRows.length;
+  }
+  const activeDataEndRow = Math.max(activeDataStartRow, curRow - 1);
+
+  curRow += 1; // Spacer
+
+  // --- Section 3: Historical / Archived Events ---
+  const archHeaders = [
+    "Event Title", "Event Type", "Year", "Region", "Coordinator",
+    "Status", "Event Dates", "Final Registrants", "Checked In",
+    "Cancelled", "Cancel Rate", "Needs Pickup", "Dietary / Medical", "Drive Folder"
+  ];
+  dash.getRange(curRow, 1, 1, archHeaders.length).merge()
+    .setValue(`Historical / Archived Events (${archivedEvents.length})`)
+    .setBackground("#e8eaed")
+    .setFontColor("#3c4043")
+    .setFontWeight("bold")
+    .setFontSize(11)
+    .setVerticalAlignment("middle");
+  dash.setRowHeight(curRow, 26);
+  curRow++;
+
+  dash.getRange(curRow, 1, 1, archHeaders.length)
+    .setValues([archHeaders])
+    .setBackground("#5f6368")
+    .setFontColor("#ffffff")
+    .setFontWeight("bold")
+    .setHorizontalAlignment("center")
+    .setVerticalAlignment("middle")
+    .setWrap(true);
+  dash.setRowHeight(curRow, 28);
+  curRow++;
+
+  if (archivedEvents.length === 0) {
+    dash.getRange(curRow, 1, 1, archHeaders.length).merge()
+      .setValue("No archived events yet.")
+      .setFontStyle("italic")
+      .setFontColor("#5f6368");
+    curRow++;
+  } else {
+    const archRows = archivedEvents.map(ar => {
+      const denom = (Number(ar.active) || 0) + (Number(ar.cancelled) || 0);
+      const cancelRate = denom > 0 ? (Number(ar.cancelled) || 0) / denom : 0;
+      return [
+        ar.title,
+        ar.type,
+        ar.year,
+        ar.region,
+        ar.coordinator,
+        "Archived",
+        ar.eventDates,
+        ar.active,
+        ar.checkedIn !== null && ar.checkedIn !== undefined ? ar.checkedIn : "N/A",
+        ar.cancelled,
+        cancelRate,
+        ar.needsPickup,
+        ar.dietaryMedical,
+        (ar.folderUrl && String(ar.folderUrl).startsWith("http")) ? `=HYPERLINK("${ar.folderUrl}", "Open Folder")` : ""
+      ];
+    });
+    const archRange = dash.getRange(curRow, 1, archRows.length, archHeaders.length);
+    archRange.setValues(archRows).setVerticalAlignment("middle");
+    for (let i = 0; i < archRows.length; i++) {
+      if (i % 2 === 1) {
+        dash.getRange(curRow + i, 1, 1, archHeaders.length).setBackground("#f8f9fa");
+      }
+    }
+    dash.getRange(curRow, 1, archRows.length, 1).setWrap(true);
+    dash.getRange(curRow, 3, archRows.length, 12).setHorizontalAlignment("center");
+    dash.getRange(curRow, 11, archRows.length, 1).setNumberFormat("0.0%");
+    archRange.setBorder(true, true, true, true, true, true, "#e0e0e0", SpreadsheetApp.BorderStyle.SOLID);
+    curRow += archRows.length;
+  }
+
+  curRow += 1; // Spacer
+
+  // --- Section 4: Year-over-Year & Regional Rollups ---
+  const allForRollup = activeEvents.map(e => ({
+    year: currentYearFromDates_(e.eventDatesStr, currentYear),
+    type: e.type || "Other",
+    region: e.region || "Other",
+    participants: Number(e.active) || 0
+  })).concat(archivedEvents.map(a => ({
+    year: a.year || currentYear,
+    type: a.type || "Other",
+    region: a.region || "Other",
+    participants: Number(a.active) || 0
+  })));
+
+  const yearTypeMap = {};
+  const regionMap = {};
+  for (let i = 0; i < allForRollup.length; i++) {
+    const item = allForRollup[i];
+    const ytKey = `${item.year}||${item.type}`;
+    if (!yearTypeMap[ytKey]) {
+      yearTypeMap[ytKey] = { year: item.year, type: item.type, events: 0, participants: 0 };
+    }
+    yearTypeMap[ytKey].events++;
+    yearTypeMap[ytKey].participants += item.participants;
+
+    if (!regionMap[item.region]) {
+      regionMap[item.region] = { region: item.region, events: 0, participants: 0 };
+    }
+    regionMap[item.region].events++;
+    regionMap[item.region].participants += item.participants;
+  }
+
+  const ytRows = Object.values(yearTypeMap)
+    .sort((a, b) => String(b.year).localeCompare(String(a.year)) || a.type.localeCompare(b.type))
+    .map(x => [x.year, x.type, x.events, x.participants]);
+
+  const regRows = Object.values(regionMap)
+    .sort((a, b) => b.participants - a.participants || a.region.localeCompare(b.region))
+    .map(x => [x.region, x.events, x.participants]);
+
+  // Left rollup: Year & Event Type (Cols A..D)
+  dash.getRange(curRow, 1, 1, 4).merge()
+    .setValue("Rollup by Year & Event Type (All Events)")
+    .setBackground("#d2e3fc")
+    .setFontColor("#174ea6")
+    .setFontWeight("bold");
+  // Right rollup: Region (Cols F..H)
+  dash.getRange(curRow, 6, 1, 3).merge()
+    .setValue("Rollup by Region (All Events)")
+    .setBackground("#d2e3fc")
+    .setFontColor("#174ea6")
+    .setFontWeight("bold");
+  dash.setRowHeight(curRow, 24);
+  curRow++;
+
+  dash.getRange(curRow, 1, 1, 4)
+    .setValues([["Year", "Event Type", "Events", "Total Participants"]])
+    .setBackground("#3c4043").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center");
+  dash.getRange(curRow, 6, 1, 3)
+    .setValues([["Region", "Events", "Total Participants"]])
+    .setBackground("#3c4043").setFontColor("#ffffff").setFontWeight("bold").setHorizontalAlignment("center");
+  curRow++;
+
+  if (ytRows.length > 0) {
+    const ytRange = dash.getRange(curRow, 1, ytRows.length, 4);
+    ytRange.setValues(ytRows).setBorder(true, true, true, true, true, true, "#e0e0e0", SpreadsheetApp.BorderStyle.SOLID);
+    dash.getRange(curRow, 1, ytRows.length, 1).setHorizontalAlignment("center");
+    dash.getRange(curRow, 3, ytRows.length, 2).setHorizontalAlignment("center");
+  }
+  if (regRows.length > 0) {
+    const regRange = dash.getRange(curRow, 6, regRows.length, 3);
+    regRange.setValues(regRows).setBorder(true, true, true, true, true, true, "#e0e0e0", SpreadsheetApp.BorderStyle.SOLID);
+    dash.getRange(curRow, 6, regRows.length, 3).setHorizontalAlignment("center");
+  }
+
+  // --- Conditional Formatting on Active Status (Col E) & Form Health (Col R) ---
+  if (activeEvents.length > 0) {
+    const statusRange = dash.getRange(activeDataStartRow, 5, activeEvents.length, 1);
+    const healthRange = dash.getRange(activeDataStartRow, 18, activeEvents.length, 1);
+    const rules = [
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Open").setBackground("#e6f4ea").setFontColor("#137333").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith("Closing Soon").setBackground("#fef7e0").setFontColor("#b06000").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Full / Waitlist").setBackground("#fce8e6").setFontColor("#c5221f").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("Scheduled").setBackground("#e8f0fe").setFontColor("#1967d2").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo("In Progress").setBackground("#f3e8fd").setFontColor("#7627bb").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith("Reg Closed").setBackground("#f1f3f4").setFontColor("#5f6368").setBold(true).setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith("OK").setBackground("#e6f4ea").setFontColor("#137333").setRanges([healthRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith("⚠️").setBackground("#fce8e6").setFontColor("#c5221f").setBold(true).setRanges([healthRange]).build()
+    ];
+    dash.setConditionalFormatRules(rules);
+  }
+
+  // --- Column Widths & Freeze ---
+  const colWidths = [270, 210, 80, 175, 145, 95, 95, 95, 130, 95, 95, 80, 80, 125, 95, 110, 105, 155, 105];
+  for (let c = 0; c < colWidths.length; c++) {
+    dash.setColumnWidth(c + 1, colWidths[c]);
+  }
+  dash.setFrozenRows(2);
+}
+
+/**
+ * Reads participant, logistics, lodging, dietary, and check-in metrics from
+ * an individual event's Response Spreadsheet (strictly read-only).
+ */
+function readEventSheetMetrics_(responseSheetId) {
+  const result = emptyEventMetrics_();
+  try {
+    const respSs = SpreadsheetApp.openById(responseSheetId);
+    result.metricsOk = true;
+
+    // 1. Summary Dashboard metrics
+    const sumSheet = respSs.getSheetByName("Summary Dashboard");
+    let hasSummaryTotal = false;
+    let pickupSum = 0;
+    let dietarySum = 0;
+
+    if (sumSheet && sumSheet.getLastRow() > 0) {
+      const sumVals = sumSheet.getDataRange().getValues();
+      for (let r = 0; r < sumVals.length; r++) {
+        const label = String(sumVals[r][0] || "").trim().toLowerCase();
+        const rawVal = sumVals[r][1];
+        if (!label) continue;
+
+        if (label === "total registrants") {
+          const parsed = parseMetricInt_(rawVal);
+          if (parsed !== null) {
+            result.active = parsed;
+            hasSummaryTotal = true;
+          }
+        } else if (label === "arriving by flight" || label === "arriving by train/bus") {
+          pickupSum += (parseMetricInt_(rawVal) || 0);
+        } else if (label.startsWith("awaiting room assignment")) {
+          result.unassignedLodging = parseMetricInt_(rawVal);
+        } else if (label === "has food/medicine restrictions" || label === "has other special needs") {
+          dietarySum += (parseMetricInt_(rawVal) || 0);
+        } else if (label.startsWith("checked in on-site")) {
+          result.checkedIn = parseMetricInt_(rawVal);
+        }
+      }
+    }
+    result.needsPickup = pickupSum;
+    result.dietaryMedical = dietarySum;
+
+    // 2. Form Responses 1 for Waitlisted / Cancelled counts (and Active fallback)
+    const formRespSheet = respSs.getSheetByName("Form Responses 1");
+    if (formRespSheet && formRespSheet.getLastRow() > 1) {
+      const lastRow = formRespSheet.getLastRow();
+      const lastCol = formRespSheet.getLastColumn();
+      const headers = formRespSheet.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h).trim().toLowerCase());
+      const emailStatusIdx = headers.indexOf("email status");
+      const timestamps = formRespSheet.getRange(2, 1, lastRow - 1, 1).getValues();
+      const statuses = emailStatusIdx !== -1
+        ? formRespSheet.getRange(2, emailStatusIdx + 1, lastRow - 1, 1).getValues()
+        : [];
+
+      let nonEmptyRows = 0;
+      for (let i = 0; i < timestamps.length; i++) {
+        if (!timestamps[i][0]) continue;
+        nonEmptyRows++;
+        const st = statuses[i] ? String(statuses[i][0] || "").trim().toLowerCase() : "";
+        if (st.startsWith("waitlist")) {
+          result.waitlisted++;
+        } else if (st.includes("cancel") || st.startsWith("reject")) {
+          result.cancelled++;
+        }
+      }
+      if (!hasSummaryTotal) {
+        result.active = Math.max(0, nonEmptyRows - result.waitlisted - result.cancelled);
+      }
+    }
+
+    // 3. Check-In fallback if Summary Dashboard didn't include Checked In On-Site
+    if (result.checkedIn === null) {
+      const checkInSheet = respSs.getSheetByName("Check-In");
+      if (checkInSheet && checkInSheet.getLastRow() > 1) {
+        const vals = checkInSheet.getRange(2, 1, checkInSheet.getLastRow() - 1, 1).getValues();
+        let checked = 0;
+        for (let i = 0; i < vals.length; i++) {
+          if (vals[i][0] === true) checked++;
+        }
+        result.checkedIn = checked;
+      }
+    }
+  } catch (e) {
+    Logger.log(`readEventSheetMetrics_ error for ${responseSheetId}: ${e.message}`);
+  }
+  return result;
+}
+
+function emptyEventMetrics_() {
+  return {
+    metricsOk: false,
+    active: 0,
+    cancelled: 0,
+    waitlisted: 0,
+    needsPickup: 0,
+    unassignedLodging: null,
+    dietaryMedical: 0,
+    checkedIn: null
+  };
+}
+
+function parseMetricInt_(val) {
+  if (val === null || val === undefined || val === "") return null;
+  if (typeof val === "number" && !isNaN(val)) return Math.round(val);
+  const str = String(val).replace(/^Total:\s*/i, "").trim();
+  if (!str || /n\/a/i.test(str)) return null;
+  const n = Number(str.replace(/,/g, ""));
+  return isNaN(n) ? null : Math.round(n);
+}
+
+function extractDriveIdFromUrl_(url, kind) {
+  if (!url) return null;
+  const s = String(url);
+  if (kind === "spreadsheet") {
+    const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+    return m ? m[1] : null;
+  }
+  if (kind === "folder") {
+    const m = s.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    return m ? m[1] : null;
+  }
+  if (kind === "form") {
+    const m = s.match(/\/forms\/d\/([a-zA-Z0-9_-]+)/);
+    return (m && m[1] !== "e") ? m[1] : null;
+  }
+  return null;
+}
+
+function inferDashboardRegion_(title) {
+  const t = String(title || "").toLowerCase();
+  if (/\bsouthwest\b|\bswr\b/.test(t)) return "SWR";
+  if (/\bnorthwest\b|\bnwr\b/.test(t)) return "NWR";
+  if (/\beast\b/.test(t)) return "East";
+  if (/\bwest\b/.test(t)) return "West";
+  if (/\bcentral\b/.test(t)) return "Central";
+  if (/\bhawaii\b|\bhonolulu\b/.test(t)) return "HI";
+  return "National";
+}
+
+function formatDashboardDateRange_(startMs, endMs, tz) {
+  if (!startMs && !endMs) return "—";
+  if (startMs && !endMs) return Utilities.formatDate(new Date(startMs), tz, "MM/dd/yyyy");
+  if (!startMs && endMs) return Utilities.formatDate(new Date(endMs), tz, "MM/dd/yyyy");
+  const s = Utilities.formatDate(new Date(startMs), tz, "MM/dd");
+  const e = Utilities.formatDate(new Date(endMs), tz, "MM/dd/yyyy");
+  return `${s} – ${e}`;
+}
+
+function computeDaysDeltaLabel_(nowMs, targetMs, isRegWindow) {
+  if (!targetMs) return "—";
+  const diffDays = Math.ceil((targetMs - nowMs) / (24 * 60 * 60 * 1000));
+  if (diffDays > 0) return `${diffDays}d`;
+  if (diffDays === 0) return "Today";
+  return isRegWindow ? "Closed" : "Started";
+}
+
+function computeActiveEventStatus_(nowMs, regOpenMs, regCloseMs, evStartMs, evEndMs, activeCount, maxCap, formAccepting) {
+  let status = "Open";
+  let shouldBeOpen = true;
+
+  if (evStartMs && nowMs >= evStartMs && (!evEndMs || nowMs <= evEndMs + 24 * 60 * 60 * 1000)) {
+    status = "In Progress";
+    shouldBeOpen = false;
+  } else if (regOpenMs && nowMs < regOpenMs) {
+    status = "Scheduled";
+    shouldBeOpen = false;
+  } else if ((regCloseMs && nowMs > regCloseMs) || (evStartMs && nowMs >= evStartMs)) {
+    status = "Reg Closed (Pre-Event)";
+    shouldBeOpen = false;
+  } else if (maxCap && activeCount >= maxCap) {
+    status = "Full / Waitlist";
+    shouldBeOpen = true;
+  } else if (regCloseMs && (regCloseMs - nowMs) <= 7 * 24 * 60 * 60 * 1000) {
+    status = "Closing Soon (≤7d)";
+    shouldBeOpen = true;
+  }
+
+  let formHealth = "⚠️ Form Unavailable";
+  if (formAccepting === true) {
+    formHealth = shouldBeOpen ? "OK (Open)" : "⚠️ Still Open Past Close";
+  } else if (formAccepting === false) {
+    formHealth = !shouldBeOpen ? "OK (Closed)" : "⚠️ Closed Early";
+  }
+
+  return { status, formHealth };
+}
+
+function currentYearFromDates_(datesStr, fallbackYear) {
+  const m = String(datesStr || "").match(/(20\d{2})/);
+  return m ? m[1] : fallbackYear;
+}
+
+function loadDashboardArchiveCache_(props) {
+  try {
+    const raw = props.getProperty(DASHBOARD_ARCHIVE_CACHE_KEY_);
+    if (raw) return JSON.parse(raw);
+    const chunkCount = Number(props.getProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_CHUNKS`) || "0");
+    if (chunkCount > 0) {
+      let combined = "";
+      for (let i = 0; i < chunkCount; i++) {
+        combined += (props.getProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_${i}`) || "");
+      }
+      return combined ? JSON.parse(combined) : {};
+    }
+  } catch (e) {
+    Logger.log("loadDashboardArchiveCache_ error: " + e.message);
+  }
+  return {};
+}
+
+function saveDashboardArchiveCache_(props, cacheObj) {
+  const serialized = JSON.stringify(cacheObj || {});
+  clearDashboardArchiveCache_(props);
+  if (serialized.length <= 8000) {
+    props.setProperty(DASHBOARD_ARCHIVE_CACHE_KEY_, serialized);
+    return;
+  }
+  const chunkSize = 8000;
+  const chunks = Math.ceil(serialized.length / chunkSize);
+  for (let i = 0; i < chunks; i++) {
+    props.setProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_${i}`, serialized.slice(i * chunkSize, (i + 1) * chunkSize));
+  }
+  props.setProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_CHUNKS`, String(chunks));
+}
+
+function clearDashboardArchiveCache_(props) {
+  props.deleteProperty(DASHBOARD_ARCHIVE_CACHE_KEY_);
+  const chunkCount = Number(props.getProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_CHUNKS`) || "0");
+  for (let i = 0; i < chunkCount; i++) {
+    props.deleteProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_${i}`);
+  }
+  props.deleteProperty(`${DASHBOARD_ARCHIVE_CACHE_KEY_}_CHUNKS`);
 }

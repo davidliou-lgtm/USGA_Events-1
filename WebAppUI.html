@@ -1,0 +1,1819 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Source+Sans+Pro:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --tjc-teal: #007da4;
+      --tjc-navy: #23356f;
+      --bg: #f4f7fa;
+      --card: #ffffff;
+      --border: #dce3ec;
+      --text: #222b38;
+      --muted: #5b6778;
+      --success-bg: #f0fdf4;
+      --success-border: #bbf7d0;
+      --success-text: #14532d;
+      --error-bg: #fef2f2;
+      --error-border: #fecaca;
+      --error-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      font-family: 'Source Sans Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-top: 5px solid var(--tjc-navy);
+      border-radius: 12px;
+      padding: 28px 34px;
+      box-shadow: 0 8px 24px rgba(35, 53, 111, 0.08);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      border-bottom: 2px solid var(--tjc-teal);
+      padding-bottom: 16px;
+      margin-bottom: 20px;
+      gap: 16px;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .header img {
+      max-height: 46px;
+      width: auto;
+      background: #ffffff;
+    }
+    h1 {
+      font-family: 'Playfair Display', Georgia, serif;
+      color: var(--tjc-navy);
+      font-size: 1.55rem;
+      margin: 0 0 2px 0;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+    .user-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--text);
+    }
+    .role-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .role-admin { background: #e0e7ff; color: var(--tjc-navy); }
+    .role-coordinator { background: #e0f2fe; color: var(--tjc-teal); }
+    .role-none { background: #fee2e2; color: #991b1b; }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      border-bottom: 2px solid var(--border);
+      margin-bottom: 22px;
+    }
+    .tab-btn {
+      padding: 10px 20px;
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -2px;
+      transition: color 0.15s, border-color 0.15s;
+    }
+    .tab-btn:hover { color: var(--tjc-navy); }
+    .tab-btn.active {
+      color: var(--tjc-navy);
+      border-bottom-color: var(--tjc-teal);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .section-title {
+      font-family: 'Playfair Display', Georgia, serif;
+      color: var(--tjc-teal);
+      font-size: 1.15rem;
+      margin: 24px 0 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 720px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .container { padding: 20px 18px; }
+    }
+    .field { margin-bottom: 14px; }
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin-bottom: 5px;
+      color: var(--tjc-navy);
+    }
+    .hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .tz-label {
+      font-size: 0.8rem;
+      font-weight: 400;
+      color: var(--muted);
+    }
+    input[type="text"], input[type="number"], input[type="email"], input[type="datetime-local"], select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.94rem;
+      font-family: inherit;
+      background: #fff;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--tjc-teal);
+      box-shadow: 0 0 0 3px rgba(0, 125, 164, 0.14);
+    }
+
+    .radio-row {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      padding-top: 2px;
+    }
+    .radio-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 400;
+      color: var(--text);
+      margin-bottom: 0;
+      cursor: pointer;
+    }
+
+    .lang-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-top: 8px;
+    }
+    @media (max-width: 680px) { .lang-grid { grid-template-columns: 1fr 1fr; } }
+    .lang-grid label {
+      font-weight: 400;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .fields-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 720px) { .fields-grid { grid-template-columns: 1fr; } }
+    .field-category {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .field-cat-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .field-cat-header h3 {
+      margin: 0;
+      font-size: 0.94rem;
+      color: var(--tjc-navy);
+    }
+    .field-cat-actions a {
+      font-size: 0.8rem;
+      color: var(--tjc-teal);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .field-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      margin-bottom: 6px;
+      font-size: 0.86rem;
+      line-height: 1.35;
+    }
+    .field-item input[type="checkbox"] {
+      margin-top: 3px;
+      flex-shrink: 0;
+    }
+    .field-item label {
+      font-weight: 400;
+      color: var(--text);
+      margin: 0;
+      cursor: pointer;
+    }
+    .field-type-badge {
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-style: italic;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 18px;
+      border: none;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 0.94rem;
+      cursor: pointer;
+      font-family: inherit;
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: var(--tjc-navy);
+      color: #fff;
+      width: 100%;
+      padding: 12px 20px;
+      font-size: 1rem;
+    }
+    .btn-primary:hover { background: #1a2956; }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-teal { background: var(--tjc-teal); color: #fff; }
+    .btn-teal:hover { background: #006687; }
+    .btn-outline { background: #fff; color: var(--tjc-navy); border: 1px solid var(--border); }
+    .btn-outline:hover { background: #f8fafc; }
+    .btn-danger { background: #fff; color: #b91c1c; border: 1px solid #fecaca; }
+    .btn-danger:hover { background: #fef2f2; }
+    .btn-sm { padding: 7px 12px; font-size: 0.85rem; }
+
+    .alert {
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: 8px;
+      display: none;
+      font-size: 0.92rem;
+    }
+    .alert-error { background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-text); }
+    .alert-success { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-text); }
+    .alert-loading { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .alert a { color: var(--tjc-teal); font-weight: 700; }
+
+    .scope-banner {
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .scope-admin { background: #eef2ff; border: 1px solid #c7d2fe; color: var(--tjc-navy); }
+    .scope-coord { background: #e0f2fe; border: 1px solid #bae6fd; color: #075985; }
+
+    .status-banner {
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 0.92rem;
+    }
+    .quick-links {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .badge-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .tool-card {
+      padding: 14px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+    }
+    .tool-card h4 {
+      margin: 0 0 6px 0;
+      font-size: 0.95rem;
+      color: var(--tjc-navy);
+    }
+    .tool-card p {
+      margin: 0 0 10px 0;
+      font-size: 0.83rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(35, 53, 111, 0.25);
+      border-radius: 50%;
+      border-top-color: var(--tjc-navy);
+      animation: spin 0.9s linear infinite;
+      vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .access-denied-box {
+      padding: 28px 24px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 10px;
+      color: #7f1d1d;
+    }
+    .access-denied-box h2 {
+      margin-top: 0;
+      font-family: 'Playfair Display', Georgia, serif;
+      color: #991b1b;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-left">
+        <img src="<?= defaultLogoUrl ?>" alt="True Jesus Church">
+        <div>
+          <h1>USGA Event Registration Portal</h1>
+          <p class="subtitle">Self-Service Event Form Provisioning &amp; Active Event Management</p>
+        </div>
+      </div>
+      <div id="userPill" class="user-pill"></div>
+    </div>
+
+    <!-- Unauthorized View -->
+    <div id="accessDeniedView" class="access-denied-box" style="display: none;">
+      <h2>Access Restricted</h2>
+      <p>Your Google account (<strong id="deniedEmailText">unknown</strong>) is not currently listed as an active user in the Master Sheet's <strong>Authorized Users</strong> tab.</p>
+      <p>To request coordinator access, please contact <a href="mailto:us.events@tjc.org">us.events@tjc.org</a>.</p>
+      <p style="font-size: 0.86rem; color: #991b1b; margin-bottom: 0;"><strong>Tip:</strong> If you are signed into both a personal Gmail account and your <code>@tjc.org</code> account in this browser, open this link in your <code>@tjc.org</code> Chrome profile (or an Incognito window signed into <code>@tjc.org</code>).</p>
+    </div>
+
+    <!-- Authorized Portal View -->
+    <div id="portalView" style="display: none;">
+      <div class="tabs">
+        <button type="button" class="tab-btn active" id="tabBtnCreate" onclick="switchTab('create')">Create New Event</button>
+        <button type="button" class="tab-btn" id="tabBtnManage" onclick="switchTab('manage')">Manage Active Events</button>
+      </div>
+
+      <!-- TAB 1: CREATE NEW EVENT -->
+      <div id="tabCreate" class="tab-panel active">
+        <div class="section-title" style="margin-top: 0;">1. Event Template &amp; Header Details</div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="templateSelect">Event Template *</label>
+            <select id="templateSelect" onchange="onTemplateChange()">
+              <option value="">Loading templates...</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f_year">Event Year *</label>
+            <input type="number" id="f_year" min="2020" max="2100">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" id="f_region_container" style="display: none;">
+            <label for="f_region">Region</label>
+            <select id="f_region">
+              <option value="">Select Region</option>
+              <option value="Central Region">Central Region</option>
+              <option value="East Region">East Region</option>
+              <option value="Northwest Region">Northwest Region (NWR)</option>
+              <option value="Southwest Region">Southwest Region (SWR)</option>
+            </select>
+          </div>
+          <div class="field" id="f_season_container" style="display: none;">
+            <label for="f_season">Season</label>
+            <select id="f_season">
+              <option value="">Select Season</option>
+              <option value="Spring">Spring</option>
+              <option value="Summer">Summer</option>
+              <option value="Fall">Fall</option>
+              <option value="Winter">Winter</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" id="f_class_container" style="display: none;">
+          <label for="f_class">Class (SSC Only)</label>
+          <select id="f_class" multiple size="3" style="height: auto;">
+            <option value="E2">Elementary 2 (E2)</option>
+            <option value="J1">Junior 1 (J1)</option>
+            <option value="J2">Junior 2 (J2)</option>
+          </select>
+          <div class="hint">Hold Cmd/Ctrl to select multiple classes.</div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f_title">Form Title *</label>
+            <input type="text" id="f_title" placeholder="e.g., 2026 NYF Registration">
+          </div>
+          <div class="field">
+            <label for="includesMinors">Participants Include Minors (Under 18)?</label>
+            <select id="includesMinors">
+              <option value="No">No, this event is for participants 18+</option>
+              <option value="Yes">Yes, includes participants under 18</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f_host">Host Church / Location</label>
+            <input type="text" id="f_host" placeholder="e.g., True Jesus Church in Elizabeth" oninput="updateAirportUI(); updateTimeZoneUI();">
+            <div class="hint">A Google Maps link and church timezone are auto-detected.</div>
+          </div>
+          <div class="field">
+            <label for="f_theme">Theme</label>
+            <input type="text" id="f_theme" placeholder="Optional event theme">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f_startDate">Event Start Date &amp; Time <span class="tz-label"></span></label>
+            <input type="datetime-local" id="f_startDate">
+          </div>
+          <div class="field">
+            <label for="f_endDate">Event End Date &amp; Time <span class="tz-label"></span></label>
+            <input type="datetime-local" id="f_endDate">
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label>Preferred Airports</label>
+            <div class="radio-row">
+              <label><input type="radio" name="t_airports" value="yes" onchange="toggleField('f_airports_container', true); updateAirportUI();"> Include</label>
+              <label><input type="radio" name="t_airports" value="no" onchange="toggleField('f_airports_container', false)" checked> Exclude</label>
+            </div>
+            <div id="f_airports_container" style="display: none; margin-top: 8px;">
+              <input type="text" id="f_airports_custom" placeholder="e.g., Los Angeles International Airport (LAX)">
+            </div>
+          </div>
+          <div class="field">
+            <label>Eligibility Notice</label>
+            <div class="radio-row">
+              <label><input type="radio" name="t_eligibility" value="yes" onchange="toggleField('f_eligibility_container', true)"> Include</label>
+              <label><input type="radio" name="t_eligibility" value="no" onchange="toggleField('f_eligibility_container', false)" checked> Exclude</label>
+            </div>
+            <div id="f_eligibility_container" style="display: none; margin-top: 8px;">
+              <input type="text" id="f_eligibility" placeholder="Enter eligibility info">
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Registration Fees Notice</label>
+          <div class="radio-row">
+            <label><input type="radio" name="t_fees" value="yes" onchange="toggleField('f_fees_container', true)"> Include</label>
+            <label><input type="radio" name="t_fees" value="no" onchange="toggleField('f_fees_container', false)" checked> Exclude</label>
+          </div>
+          <div id="f_fees_container" style="display: none; margin-top: 8px;">
+            <input type="text" id="f_fees" placeholder="Enter fee info">
+          </div>
+        </div>
+
+        <div class="section-title">2. Registration Window, Capacity &amp; Confirmation Email</div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="f_regStartDate">Registration Start Date <span class="tz-label"></span></label>
+            <input type="datetime-local" id="f_regStartDate">
+            <div class="hint">Defaults to 12:01 AM of selected date.</div>
+          </div>
+          <div class="field">
+            <label for="f_regEndDate">Registration End Date (Deadline) <span class="tz-label"></span></label>
+            <input type="datetime-local" id="f_regEndDate">
+            <div class="hint">Defaults to 11:59 PM on the day before the event starts.</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="f_maxAttendees">Maximum Attendees (Waitlist Cap)</label>
+            <input type="number" id="f_maxAttendees" min="1" placeholder="Leave blank for no limit">
+          </div>
+          <div class="field">
+            <label for="f_orgname">Organization Name (Email Signature)</label>
+            <input type="text" id="f_orgname" value="USGA">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="f_contactemail">Send-As / Reply-To Email (Group Mailbox)</label>
+          <input type="email" id="f_contactemail" value="us.events@tjc.org">
+        </div>
+
+        <div class="section-title">3. Bilingual / Multi-Language Translations</div>
+        <div class="field">
+          <label>Are other languages needed for this form?</label>
+          <div class="radio-row">
+            <label><input type="radio" name="t_translate" value="yes" onchange="toggleField('f_translate_container', true)"> Yes</label>
+            <label><input type="radio" name="t_translate" value="no" onchange="toggleField('f_translate_container', false)" checked> No</label>
+          </div>
+          <div id="f_translate_container" style="display: none; margin-top: 8px;">
+            <div class="hint">The form will automatically include inline translations for selected languages.</div>
+            <div class="lang-grid">
+              <label><input type="checkbox" class="lang-checkbox" value="zh-TW"> Traditional Chinese</label>
+              <label><input type="checkbox" class="lang-checkbox" value="zh-CN"> Simplified Chinese</label>
+              <label><input type="checkbox" class="lang-checkbox" value="ja"> Japanese</label>
+              <label><input type="checkbox" class="lang-checkbox" value="ko"> Korean</label>
+              <label><input type="checkbox" class="lang-checkbox" value="es"> Spanish</label>
+              <label><input type="checkbox" class="lang-checkbox" value="fr"> French</label>
+              <label><input type="checkbox" class="lang-checkbox" value="de"> German</label>
+              <label><input type="checkbox" class="lang-checkbox" value="it"> Italian</label>
+              <label><input type="checkbox" class="lang-checkbox" value="pt"> Portuguese</label>
+              <label><input type="checkbox" class="lang-checkbox" value="ru"> Russian</label>
+              <label><input type="checkbox" class="lang-checkbox" value="ar"> Arabic</label>
+              <label><input type="checkbox" class="lang-checkbox" value="hi"> Hindi</label>
+              <label><input type="checkbox" class="lang-checkbox" value="bn"> Bengali</label>
+              <label><input type="checkbox" class="lang-checkbox" value="th"> Thai</label>
+              <label><input type="checkbox" class="lang-checkbox" value="vi"> Vietnamese</label>
+              <label><input type="checkbox" class="lang-checkbox" value="id"> Indonesian</label>
+              <label><input type="checkbox" class="lang-checkbox" value="tl"> Tagalog</label>
+              <label><input type="checkbox" class="lang-checkbox" value="nl"> Dutch</label>
+              <label><input type="checkbox" class="lang-checkbox" value="pl"> Polish</label>
+              <label><input type="checkbox" class="lang-checkbox" value="tr"> Turkish</label>
+              <label><input type="checkbox" class="lang-checkbox" value="el"> Greek</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-title">4. Fields to Include</div>
+        <div class="field">
+          <input type="text" id="fieldSearch" placeholder="Filter fields (e.g., T-shirt, Language, Room, Flight)..." oninput="filterFields()">
+          <div class="hint">Check the fields to include. Legal &amp; medical releases are always included.</div>
+        </div>
+        <div id="fieldsContainer" class="fields-grid"></div>
+
+        <div style="margin-top: 24px;">
+          <button type="button" class="btn btn-primary" id="generateBtn" onclick="generateForm()" disabled>Create Event Form &amp; Response Workbook</button>
+        </div>
+        <div id="createStatus" class="alert"></div>
+      </div>
+
+      <!-- TAB 2: MANAGE ACTIVE EVENTS -->
+      <div id="tabManage" class="tab-panel">
+        <div id="scopeBanner" class="scope-banner"></div>
+
+        <div id="m_loadingEvents" style="font-size: 0.92rem; color: var(--muted); padding: 12px 0;">
+          <span class="spinner"></span> Loading monitored events...
+        </div>
+
+        <div class="field" id="m_eventSelectContainer" style="display: none;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <label for="m_eventSelect" style="margin-bottom: 0;">Select an Active Event</label>
+            <button type="button" id="m_syncBtn" class="btn btn-outline btn-sm" onclick="syncFromSystemLog()">🔄 Sync Events from System Log</button>
+          </div>
+          <select id="m_eventSelect" onchange="onEventSelect()">
+            <option value="">-- Choose Event --</option>
+          </select>
+        </div>
+
+        <div id="m_eventDetails" style="display: none; margin-top: 16px;">
+          <div id="m_statusBanner" class="status-banner">
+            <span id="m_statusBadgeText" style="font-weight: 700;">Status: Checking...</span>
+            <span id="m_capacityBadgeText" style="font-weight: 700;">0 Registrants</span>
+          </div>
+
+          <div class="quick-links">
+            <a id="m_linkLiveForm" href="#" target="_blank" class="badge-link" style="background:#e8f0fe; color:#1a73e8;">🌐 Live Form</a>
+            <a id="m_linkEditForm" href="#" target="_blank" class="badge-link" style="background:#fce8e6; color:#c5221f;">✏️ Edit Form</a>
+            <a id="m_linkSheet" href="#" target="_blank" class="badge-link" style="background:#e6f4ea; color:#137333;">📊 Response Sheet</a>
+            <a id="m_linkGuide" href="#" target="_blank" class="badge-link" style="background:#e0f2fe; color:#007da4; display:none;">📖 Host Church Guide</a>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="m_startDate">Registration Start Date <span class="tz-label"></span></label>
+              <input type="datetime-local" id="m_startDate">
+              <div class="hint">When the form automatically opens.</div>
+            </div>
+            <div class="field">
+              <label for="m_endDate">Registration End Date <span class="tz-label"></span></label>
+              <input type="datetime-local" id="m_endDate">
+              <div class="hint">When the form automatically closes.</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="m_eventStartDate">Event Start Date <span class="tz-label"></span></label>
+              <input type="datetime-local" id="m_eventStartDate">
+              <div class="hint">Registration closes automatically when the event begins.</div>
+            </div>
+            <div class="field">
+              <label for="m_eventEndDate">Event End Date <span class="tz-label"></span></label>
+              <input type="datetime-local" id="m_eventEndDate">
+              <div class="hint">Auto-archived 1 day after the end of this day.</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="m_maxAttendees">Max Participants (Waitlist Limit)</label>
+              <input type="number" id="m_maxAttendees" min="1">
+            </div>
+            <div class="field">
+              <label for="m_contactEmail">Contact Email (Reply-To)</label>
+              <input type="email" id="m_contactEmail">
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top: 8px; margin-bottom: 18px;">
+            <div class="tool-card">
+              <h4>🏨 Lodging, Check-In &amp; Change Log</h4>
+              <p>Sync church lodging, printable check-in roster, room inventory, and registration change alerts.</p>
+              <button type="button" id="m_syncLodgingBtn" class="btn btn-outline btn-sm" style="width: 100%; margin-bottom: 8px;" onclick="syncLodgingAndRoomsForCurrentEvent()">🔄 Sync Lodging, Check-In &amp; Change Log</button>
+              <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+                <input type="text" id="m_hostRoomSheetUrl" placeholder="Host Church Room Sheet URL or tab..." style="font-size: 0.84rem; padding: 6px 8px;">
+                <button type="button" id="m_importRoomsBtn" class="btn btn-teal btn-sm" onclick="importRoomsForCurrentEvent()">📥 Import</button>
+              </div>
+              <button type="button" id="m_rebuildDashboardBtn" class="btn btn-outline btn-sm" style="width: 100%;" onclick="rebuildDashboardForCurrentEvent()">📊 Rebuild Summary Dashboard</button>
+            </div>
+
+            <div class="tool-card">
+              <h4>🚗 Transportation &amp; Drivers</h4>
+              <p id="m_transportStatusText">Dual-sheet sync with public driver signups (masked attendee names, zero contact PII).</p>
+              <div style="display: flex; gap: 8px; margin-bottom: 8px;">
+                <button type="button" id="m_syncTransportBtn" class="btn btn-outline btn-sm" style="flex: 1;" onclick="syncTransportationForCurrentEvent()">🔄 Sync Drivers</button>
+                <button type="button" id="m_generatePublicSheetBtn" class="btn btn-teal btn-sm" style="flex: 1;" onclick="generatePublicTransportForCurrentEvent()">📋 Setup Public Sheet</button>
+              </div>
+              <div id="m_publicTransportLinkContainer" style="display: none; font-size: 0.86rem;">
+                <a id="m_publicTransportLink" href="#" target="_blank" style="color: var(--tjc-teal); font-weight: 700; text-decoration: none;">🔗 Open Public Driver Sheet ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            <button type="button" id="m_saveBtn" class="btn btn-primary" onclick="saveChanges()">Save Changes</button>
+            <div style="display: flex; gap: 10px;">
+              <button type="button" id="m_toggleAcceptBtn" class="btn btn-outline" style="flex: 1;" onclick="toggleFormStatus()">Toggle Status</button>
+              <button type="button" id="m_archiveBtn" class="btn btn-danger" style="flex: 1;" onclick="archiveEvent()">Archive Event</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="manageStatus" class="alert"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const USER_CONTEXT = <?!= userContextJson ?>;
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Initialize header & access gate
+    (function bootstrapPortal() {
+      const pill = document.getElementById('userPill');
+      const roleClass = USER_CONTEXT.role === 'admin' ? 'role-admin' : (USER_CONTEXT.role === 'coordinator' ? 'role-coordinator' : 'role-none');
+      const roleLabel = USER_CONTEXT.role === 'admin' ? 'Admin' : (USER_CONTEXT.role === 'coordinator' ? 'Coordinator' : 'Restricted');
+      pill.innerHTML = `<span>${escapeHtml(USER_CONTEXT.email || 'Unknown user')}</span><span class="role-badge ${roleClass}">${roleLabel}</span>`;
+
+      if (!USER_CONTEXT.authorized) {
+        document.getElementById('deniedEmailText').textContent = USER_CONTEXT.email || '(not detected)';
+        document.getElementById('accessDeniedView').style.display = 'block';
+        return;
+      }
+
+      document.getElementById('portalView').style.display = 'block';
+      const scopeBanner = document.getElementById('scopeBanner');
+      if (USER_CONTEXT.role === 'admin') {
+        scopeBanner.className = 'scope-banner scope-admin';
+        scopeBanner.innerHTML = '<span><strong>🛡️ Admin View:</strong> Showing all active USGA events.</span>';
+      } else {
+        scopeBanner.className = 'scope-banner scope-coord';
+        scopeBanner.innerHTML = '<span><strong>👤 Coordinator View:</strong> Showing active events where you are the Coordinator or Send-As Mailbox.</span>';
+      }
+
+      if (USER_CONTEXT.guideConfigured && USER_CONTEXT.guideUrl) {
+        const gLink = document.getElementById('m_linkGuide');
+        gLink.href = USER_CONTEXT.guideUrl;
+        gLink.style.display = 'inline-flex';
+      }
+
+      initCreateTab();
+    })();
+
+    let manageLoadedOnce = false;
+    function switchTab(tab) {
+      document.getElementById('tabBtnCreate').classList.toggle('active', tab === 'create');
+      document.getElementById('tabBtnManage').classList.toggle('active', tab === 'manage');
+      document.getElementById('tabCreate').classList.toggle('active', tab === 'create');
+      document.getElementById('tabManage').classList.toggle('active', tab === 'manage');
+
+      if (tab === 'manage' && !manageLoadedOnce) {
+        manageLoadedOnce = true;
+        loadEvents();
+      }
+    }
+
+    // =========================================================================
+    // SHARED TIMEZONE & AIRPORT HELPERS
+    // =========================================================================
+    const CHURCH_TIMEZONE_MAP = {
+      'atlanta': 'America/New_York', 'boston': 'America/New_York', 'brooklyn': 'America/New_York',
+      'elizabeth': 'America/New_York', 'flushing': 'America/New_York', 'hillsborough': 'America/New_York',
+      'manhattan': 'America/New_York', 'miami': 'America/New_York', 'orlando': 'America/New_York',
+      'philadelphia': 'America/New_York', 'queens': 'America/New_York', 'raleigh': 'America/New_York',
+      'tampa': 'America/New_York', 'washington': 'America/New_York', 'dc': 'America/New_York',
+      'new jersey': 'America/New_York', 'new york': 'America/New_York', 'pennsylvania': 'America/New_York',
+      'massachusetts': 'America/New_York', 'georgia': 'America/New_York', 'florida': 'America/New_York',
+      'north carolina': 'America/New_York', 'east region': 'America/New_York', 'eastern': 'America/New_York',
+      'ncc': 'America/New_York',
+      'austin': 'America/Chicago', 'chicago': 'America/Chicago', 'dallas': 'America/Chicago',
+      'houston': 'America/Chicago', 'rolling meadows': 'America/Chicago', 'fort worth': 'America/Chicago',
+      'texas': 'America/Chicago', 'illinois': 'America/Chicago', 'midwest': 'America/Chicago', 'central region': 'America/Chicago',
+      'denver': 'America/Denver', 'colorado': 'America/Denver', 'phoenix': 'America/Phoenix', 'arizona': 'America/Phoenix',
+      'baldwin park': 'America/Los_Angeles', 'canoga park': 'America/Los_Angeles', 'cerritos': 'America/Los_Angeles',
+      'east bay': 'America/Los_Angeles', 'garden grove': 'America/Los_Angeles', 'glendale': 'America/Los_Angeles',
+      'irvine': 'America/Los_Angeles', 'ontario': 'America/Los_Angeles', 'pacifica': 'America/Los_Angeles',
+      'portland': 'America/Los_Angeles', 'sacramento': 'America/Los_Angeles', 'san diego': 'America/Los_Angeles',
+      'san francisco': 'America/Los_Angeles', 'san jose': 'America/Los_Angeles', 'seattle': 'America/Los_Angeles',
+      'california': 'America/Los_Angeles', 'washington state': 'America/Los_Angeles', 'oregon': 'America/Los_Angeles',
+      'west region': 'America/Los_Angeles', 'pacific': 'America/Los_Angeles',
+      'northwest region': 'America/Los_Angeles', 'nwr': 'America/Los_Angeles',
+      'southwest region': 'America/Los_Angeles', 'swr': 'America/Los_Angeles',
+      'honolulu': 'Pacific/Honolulu', 'hawaii': 'Pacific/Honolulu'
+    };
+
+    function resolveChurchTimeZoneClient(text) {
+      if (!text) return '';
+      const lower = String(text).toLowerCase();
+      for (const key in CHURCH_TIMEZONE_MAP) {
+        if (lower.includes(key)) return CHURCH_TIMEZONE_MAP[key];
+      }
+      return '';
+    }
+
+    // =========================================================================
+    // TAB 1: CREATE NEW EVENT
+    // =========================================================================
+    let masterDictionary = [];
+    let masterTemplates = [];
+    let airportMapping = {};
+    let userEditedTitle = false;
+
+    const canonicalCategoryOrder = [
+      "Personal & Contact Info",
+      "Event Participant’s Information",
+      "Event-Specific Participation",
+      "Arrival Arrangements",
+      "Arrival Flight Details",
+      "Arrival Train/Bus Details",
+      "Departure Arrangements",
+      "Departure Flight Details",
+      "Departure Train/Bus Details",
+      "Other Travel Logistics",
+      "Lodging & Accommodation",
+      "Releases & Feedback"
+    ];
+
+    function initCreateTab() {
+      document.getElementById('f_year').value = new Date().getFullYear();
+      document.getElementById('f_year').addEventListener('input', updateTitlePreview);
+      document.getElementById('f_season').addEventListener('change', updateTitlePreview);
+      document.getElementById('f_region').addEventListener('change', updateTitlePreview);
+      document.getElementById('f_class').addEventListener('change', updateTitlePreview);
+      document.getElementById('f_title').addEventListener('input', function() { userEditedTitle = true; });
+
+      try { updateTimeZoneUI(); } catch (e) {}
+
+      const regStartInput = document.getElementById('f_regStartDate');
+      const regEndInput = document.getElementById('f_regEndDate');
+
+      function getDayBeforeEventDate() {
+        const startVal = document.getElementById('f_startDate').value;
+        if (!startVal) return '';
+        const datePart = startVal.split('T')[0];
+        const [y, m, d] = datePart.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        dt.setDate(dt.getDate() - 1);
+        const pad = n => String(n).padStart(2, '0');
+        return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T23:59`;
+      }
+
+      ['change', 'input'].forEach(evt => {
+        document.getElementById('f_startDate').addEventListener(evt, function(e) {
+          const endDateInput = document.getElementById('f_endDate');
+          endDateInput.min = e.target.value;
+          if (!endDateInput.value || endDateInput.value < e.target.value) {
+            endDateInput.value = e.target.value;
+          }
+          const dayBefore = getDayBeforeEventDate();
+          if (dayBefore && (!regEndInput.value || regEndInput.dataset.autoFilled === 'true')) {
+            regEndInput.value = dayBefore;
+            regEndInput.dataset.autoFilled = 'true';
+          }
+        });
+
+        regStartInput.addEventListener(evt, function(e) {
+          if (e.target.value) {
+            regEndInput.min = e.target.value;
+            if (!regEndInput.value || regEndInput.dataset.autoFilled === 'true') {
+              const dayBefore = getDayBeforeEventDate();
+              if (dayBefore && dayBefore >= e.target.value) {
+                regEndInput.value = dayBefore;
+                regEndInput.dataset.autoFilled = 'true';
+              } else {
+                const startDatePart = e.target.value.split('T')[0];
+                regEndInput.value = startDatePart + 'T23:59';
+                regEndInput.dataset.autoFilled = 'true';
+              }
+            }
+          }
+        });
+      });
+
+      regEndInput.addEventListener('input', function() { regEndInput.dataset.autoFilled = 'false'; });
+      regStartInput.addEventListener('change', function() {
+        if (this.value) {
+          const parts = this.value.split('T');
+          if (!parts[1] || parts[1] === '00:00') this.value = parts[0] + 'T00:01';
+        }
+      });
+      regEndInput.addEventListener('change', function() {
+        if (this.value) {
+          const parts = this.value.split('T');
+          if (!parts[1] || parts[1] === '00:00') this.value = parts[0] + 'T23:59';
+        }
+      });
+
+      google.script.run
+        .withSuccessHandler(initData)
+        .withFailureHandler(function(err) {
+          const status = document.getElementById('createStatus');
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error loading configuration:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+          status.style.display = 'block';
+          document.getElementById('templateSelect').innerHTML = '<option value="">Error loading templates</option>';
+        })
+        .getConfigData();
+    }
+
+    function toggleField(containerId, show) {
+      document.getElementById(containerId).style.display = show ? 'block' : 'none';
+    }
+
+    function updateTimeZoneUI() {
+      const hostVal = document.getElementById('f_host').value.trim();
+      const regionVal = document.getElementById('f_region').value.trim();
+      const titleVal = document.getElementById('f_title').value.trim();
+      const templateVal = document.getElementById('templateSelect').value.trim();
+      let browserTz = 'America/New_York';
+      try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'; } catch (e) {}
+
+      let tz = '';
+      if (hostVal) tz = resolveChurchTimeZoneClient(hostVal);
+      if (!tz && regionVal) tz = resolveChurchTimeZoneClient(regionVal);
+      if (!tz && titleVal) tz = resolveChurchTimeZoneClient(titleVal);
+      if (!tz && templateVal) tz = resolveChurchTimeZoneClient(templateVal);
+      if (!tz) tz = browserTz;
+
+      const isHostMatched = !!(hostVal && resolveChurchTimeZoneClient(hostVal));
+      const labelText = isHostMatched ? `(${tz} - Host Church Time)` : `(${tz})`;
+      document.querySelectorAll('#tabCreate .tz-label').forEach(el => { el.textContent = labelText; });
+      return tz;
+    }
+
+    function updateAirportUI() {
+      const container = document.getElementById('f_airports_container');
+      if (container.style.display === 'none') return;
+
+      const hostChurch = document.getElementById('f_host').value.trim();
+      const customInputElem = document.getElementById('f_airports_custom');
+      const prevCustom = customInputElem && customInputElem.tagName === 'INPUT' ? customInputElem.value : '';
+
+      let matchedAirports = [];
+      for (let key in airportMapping) {
+        if (hostChurch.toLowerCase().includes(key.toLowerCase())) {
+          matchedAirports = airportMapping[key];
+          break;
+        }
+      }
+
+      const airportFullNames = {
+        'ATL': 'Hartsfield-Jackson Atlanta International Airport (ATL)',
+        'AUS': 'Austin-Bergstrom International Airport (AUS)',
+        'BOS': 'Boston Logan International Airport (BOS)',
+        'BUR': 'Hollywood Burbank Airport (BUR)',
+        'BWI': 'Baltimore/Washington International Airport (BWI)',
+        'DAL': 'Dallas Love Field (DAL)',
+        'DCA': 'Ronald Reagan Washington National Airport (DCA)',
+        'DEN': 'Denver International Airport (DEN)',
+        'DFW': 'Dallas/Fort Worth International Airport (DFW)',
+        'EWR': 'Newark Liberty International Airport (EWR)',
+        'FLL': 'Fort Lauderdale-Hollywood International Airport (FLL)',
+        'HNL': 'Daniel K. Inouye International Airport (HNL)',
+        'HOU': 'William P. Hobby Airport (HOU)',
+        'IAD': 'Washington Dulles International Airport (IAD)',
+        'IAH': 'George Bush Intercontinental Airport (IAH)',
+        'JFK': 'John F. Kennedy International Airport (JFK)',
+        'LAS': 'Harry Reid International Airport (LAS)',
+        'LAX': 'Los Angeles International Airport (LAX)',
+        'LGB': 'Long Beach Airport (LGB)',
+        'LGA': 'LaGuardia Airport (LGA)',
+        'MCO': 'Orlando International Airport (MCO)',
+        'MDW': 'Chicago Midway International Airport (MDW)',
+        'MIA': 'Miami International Airport (MIA)',
+        'OAK': 'Oakland International Airport (OAK)',
+        'ONT': 'Ontario International Airport (ONT)',
+        'ORD': 'Chicago O\'Hare International Airport (ORD)',
+        'PDX': 'Portland International Airport (PDX)',
+        'PHL': 'Philadelphia International Airport (PHL)',
+        'PHX': 'Phoenix Sky Harbor International Airport (PHX)',
+        'RDU': 'Raleigh-Durham International Airport (RDU)',
+        'SAN': 'San Diego International Airport (SAN)',
+        'SEA': 'Seattle-Tacoma International Airport (SEA)',
+        'SFB': 'Orlando Sanford International Airport (SFB)',
+        'SFO': 'San Francisco International Airport (SFO)',
+        'SJC': 'Norman Y. Mineta San Jose International Airport (SJC)',
+        'SMF': 'Sacramento International Airport (SMF)',
+        'SNA': 'John Wayne Airport (SNA)',
+        'TPA': 'Tampa International Airport (TPA)',
+        'TTN': 'Trenton-Mercer Airport (TTN)'
+      };
+
+      if (matchedAirports.length > 0) {
+        let html = '<div style="font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; font-weight: 600;">Select Preferred Airports:</div>';
+        matchedAirports.forEach(ap => {
+          const fullName = airportFullNames[ap] || ap;
+          html += `<label style="display:block; font-weight:400; margin-bottom:3px; color:var(--text);"><input type="checkbox" class="airport-checkbox" value="${escapeHtml(fullName)}"> ${escapeHtml(fullName)}</label>`;
+        });
+        html += `<div style="font-size: 0.8rem; color: var(--muted); margin-top: 6px; margin-bottom: 2px;">Other / Custom Airport:</div>`;
+        html += `<input type="text" id="f_airports_custom" value="${escapeHtml(prevCustom)}" placeholder="e.g., SFO">`;
+        container.innerHTML = html;
+      } else {
+        container.innerHTML = `<input type="text" id="f_airports_custom" value="${escapeHtml(prevCustom)}" placeholder="e.g., Los Angeles International Airport (LAX)">`;
+      }
+    }
+
+    function getSelectedAirports() {
+      const cbs = document.querySelectorAll('.airport-checkbox:checked');
+      const customInput = document.getElementById('f_airports_custom');
+      const custom = customInput && customInput.tagName === 'INPUT' ? customInput.value.trim() : '';
+      let selected = Array.from(cbs).map(cb => cb.value);
+      if (custom) selected.push(custom);
+      return selected.join(', ');
+    }
+
+    function initData(data) {
+      masterDictionary = data.dictionary || [];
+      const standardTrainFields = [
+        { category: 'Arrival Train/Bus Details', name: 'Arrival Train/Bus Station', type: 'Short Answer Text', required: true, options: [] },
+        { category: 'Arrival Train/Bus Details', name: 'Arrival Carrier', type: 'Short Answer Text', required: true, options: [] },
+        { category: 'Arrival Train/Bus Details', name: 'Arrival Train/Bus Number', type: 'Short Answer Text', required: true, options: [] },
+        { category: 'Departure Train/Bus Details', name: 'Departure Train/Bus Station', type: 'Short Answer Text', required: true, options: [] },
+        { category: 'Departure Train/Bus Details', name: 'Departure Carrier', type: 'Short Answer Text', required: true, options: [] },
+        { category: 'Departure Train/Bus Details', name: 'Departure Train/Bus Number', type: 'Short Answer Text', required: true, options: [] }
+      ];
+      standardTrainFields.forEach(tf => {
+        if (!masterDictionary.find(d => d.name === tf.name)) masterDictionary.push(tf);
+      });
+      masterDictionary.sort((a, b) => {
+        let idxA = canonicalCategoryOrder.indexOf(a.category);
+        let idxB = canonicalCategoryOrder.indexOf(b.category);
+        if (idxA === -1) idxA = 999;
+        if (idxB === -1) idxB = 999;
+        return idxA - idxB;
+      });
+      masterTemplates = data.templates || [];
+      airportMapping = data.airportMapping || {};
+
+      const select = document.getElementById('templateSelect');
+      select.innerHTML = '<option value="">-- Choose Template --</option><option value="_BLANK_">Create Custom Event (Blank)</option>';
+      masterTemplates.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.name;
+        opt.text = t.name;
+        select.appendChild(opt);
+      });
+
+      document.getElementById('generateBtn').disabled = false;
+    }
+
+    function updateTitlePreview() {
+      if (userEditedTitle) return;
+      const selected = document.getElementById('templateSelect').value;
+      const titleInput = document.getElementById('f_title');
+      if (!selected || selected === '_BLANK_') return;
+
+      const baseTitle = selected + ' Registration';
+      let finalTitle = baseTitle;
+      const year = document.getElementById('f_year').value;
+      const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'RETW', 'MMP', 'Regional Youth Fellowship', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp', 'Religious Education Teachers Workshop', 'Youth Visitation', 'Music Ministry Program'];
+      if (regionalEvents.some(t => selected.includes(t))) {
+        const region = document.getElementById('f_region').value;
+        const season = document.getElementById('f_season').value;
+        let prefixParts = [];
+        if (region) prefixParts.push(region);
+        if (season) prefixParts.push(season);
+        if (year) prefixParts.push(year);
+        if (selected.includes('SSC') || selected.includes('Student Spiritual Convocation')) {
+          const selectedClasses = Array.from(document.getElementById('f_class').selectedOptions).map(opt => opt.value);
+          if (selectedClasses.length > 0) prefixParts.push(selectedClasses.join('/'));
+        }
+        if (prefixParts.length > 0) finalTitle = prefixParts.join(' ') + ' ' + baseTitle;
+      } else if (year) {
+        finalTitle = year + ' ' + baseTitle;
+      }
+      titleInput.value = finalTitle;
+    }
+
+    function onTemplateChange() {
+      userEditedTitle = false;
+      const selected = document.getElementById('templateSelect').value;
+      document.getElementById('fieldsContainer').innerHTML = '';
+
+      const regionContainer = document.getElementById('f_region_container');
+      const seasonContainer = document.getElementById('f_season_container');
+      const classContainer = document.getElementById('f_class_container');
+      const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'RETW', 'MMP', 'Regional Youth Fellowship', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp', 'Religious Education Teachers Workshop', 'Youth Visitation', 'Music Ministry Program'];
+
+      if (regionalEvents.some(t => selected.includes(t))) {
+        regionContainer.style.display = 'block';
+        const noSeasonEvents = ['MMP', 'Music Ministry Program'];
+        if (noSeasonEvents.some(t => selected.includes(t))) {
+          seasonContainer.style.display = 'none';
+          document.getElementById('f_season').value = '';
+        } else {
+          seasonContainer.style.display = 'block';
+        }
+      } else {
+        regionContainer.style.display = 'none';
+        seasonContainer.style.display = 'none';
+        document.getElementById('f_season').value = '';
+        document.getElementById('f_region').value = '';
+      }
+
+      if (selected.includes('SSC') || selected.includes('Student Spiritual Convocation')) {
+        classContainer.style.display = 'block';
+      } else {
+        classContainer.style.display = 'none';
+        document.getElementById('f_class').selectedIndex = -1;
+      }
+
+      const minorTemplates = ['SSC', 'CYSC', 'YASC', 'SMC', 'MMP', 'NYTS', 'MVP Workshop'];
+      document.getElementById('includesMinors').value = minorTemplates.some(t => selected.includes(t)) ? 'Yes' : 'No';
+
+      if (selected.includes('NCC') || selected.includes('National Church Conference')) {
+        document.querySelector('input[name="t_eligibility"][value="yes"]').checked = true;
+        document.getElementById('f_eligibility_container').style.display = 'block';
+        document.getElementById('f_eligibility').value = 'This is not an open conference and pertains only to elected delegates and invited observers.';
+      } else {
+        document.querySelector('input[name="t_eligibility"][value="no"]').checked = true;
+        document.getElementById('f_eligibility_container').style.display = 'none';
+        document.getElementById('f_eligibility').value = '';
+      }
+
+      updateTitlePreview();
+      if (!selected) return;
+
+      let fieldsToRender = [...masterDictionary];
+      let checkedFieldNames = [];
+      if (selected !== '_BLANK_') {
+        const tmpl = masterTemplates.find(t => t.name === selected);
+        if (tmpl) {
+          checkedFieldNames = tmpl.fields ? [...tmpl.fields] : [];
+          tmpl.fields.forEach(fieldName => {
+            if (!fieldsToRender.find(d => d.name === fieldName)) {
+              fieldsToRender.push({ category: 'Custom', name: fieldName, type: 'Text', required: false });
+            }
+          });
+        }
+      }
+
+      masterDictionary.filter(d => d.category === 'Releases & Feedback').forEach(rf => {
+        if (!checkedFieldNames.includes(rf.name)) checkedFieldNames.push(rf.name);
+      });
+      if (checkedFieldNames.includes('Arrival Details')) {
+        ['Arrival Train/Bus Station', 'Arrival Carrier', 'Arrival Train/Bus Number'].forEach(n => {
+          if (!checkedFieldNames.includes(n)) checkedFieldNames.push(n);
+        });
+      }
+      if (checkedFieldNames.includes('Departure Details')) {
+        ['Departure Train/Bus Station', 'Departure Carrier', 'Departure Train/Bus Number'].forEach(n => {
+          if (!checkedFieldNames.includes(n)) checkedFieldNames.push(n);
+        });
+      }
+      if (selected.includes('NCC') || selected.includes('National Church Conference') || selected.toLowerCase().includes('ministers workshop')) {
+        if (!checkedFieldNames.includes('Lodging Arrangement 住宿安排')) checkedFieldNames.push('Lodging Arrangement 住宿安排');
+      }
+
+      renderFields(fieldsToRender, checkedFieldNames);
+    }
+
+    function toggleCategory(btnElem, check) {
+      const catDiv = btnElem.closest('.field-category');
+      if (!catDiv) return;
+      catDiv.querySelectorAll('.field-checkbox:not(:disabled)').forEach(cb => { cb.checked = check; });
+    }
+
+    function filterFields() {
+      const q = (document.getElementById('fieldSearch').value || '').toLowerCase().trim();
+      document.querySelectorAll('.field-category').forEach(catDiv => {
+        let visibleCount = 0;
+        catDiv.querySelectorAll('.field-item').forEach(item => {
+          const match = !q || item.textContent.toLowerCase().includes(q);
+          item.style.display = match ? 'flex' : 'none';
+          if (match) visibleCount++;
+        });
+        catDiv.style.display = (visibleCount > 0 || !q) ? 'block' : 'none';
+      });
+    }
+
+    function renderFields(fields, checkedFieldNames) {
+      const container = document.getElementById('fieldsContainer');
+      container.innerHTML = '';
+      const byCategory = {};
+      fields.forEach(f => {
+        if (!byCategory[f.category]) byCategory[f.category] = [];
+        byCategory[f.category].push(f);
+      });
+
+      const sortedCats = Object.keys(byCategory).sort((a, b) => {
+        let idxA = canonicalCategoryOrder.indexOf(a);
+        let idxB = canonicalCategoryOrder.indexOf(b);
+        if (idxA === -1) idxA = 999;
+        if (idxB === -1) idxB = 999;
+        return idxA !== idxB ? idxA - idxB : a.localeCompare(b);
+      });
+
+      sortedCats.forEach(cat => {
+        const catDiv = document.createElement('div');
+        catDiv.className = 'field-category';
+        const isReleaseCat = cat === 'Releases & Feedback';
+        catDiv.innerHTML = `
+          <div class="field-cat-header">
+            <h3>${escapeHtml(cat)}</h3>
+            ${!isReleaseCat ? `<span class="field-cat-actions"><a href="javascript:void(0)" onclick="toggleCategory(this, true)">Select All</a> · <a href="javascript:void(0)" onclick="toggleCategory(this, false)">Clear</a></span>` : ''}
+          </div>
+        `;
+        byCategory[cat].forEach(field => {
+          const itemDiv = document.createElement('div');
+          itemDiv.className = 'field-item';
+          const isRelease = field.category === 'Releases & Feedback';
+          const shouldCheck = isRelease || checkedFieldNames.includes(field.name);
+          itemDiv.innerHTML = `
+            <input type="checkbox" class="field-checkbox" value="${escapeHtml(field.name)}" ${shouldCheck ? 'checked' : ''} ${isRelease ? 'disabled' : ''}>
+            <label>${escapeHtml(field.name)} <span class="field-type-badge">(${escapeHtml(field.type)})</span></label>
+          `;
+          catDiv.appendChild(itemDiv);
+        });
+        container.appendChild(catDiv);
+      });
+      filterFields();
+    }
+
+    function generateForm() {
+      const btn = document.getElementById('generateBtn');
+      const status = document.getElementById('createStatus');
+      const title = document.getElementById('f_title').value.trim();
+      const template = document.getElementById('templateSelect').value;
+
+      if (!template) { alert('Please select an Event Template (or choose "Create Custom Event (Blank)").'); return; }
+      if (!title) { alert('Please enter a Form Title.'); return; }
+
+      btn.disabled = true;
+      btn.textContent = 'Creating Form, Response Sheet & Folder...';
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> <strong>Provisioning Event System...</strong> Creating Google Form, Response Workbook, Public Driver Sheet, and Shared Drive folder (~15–30 seconds).';
+      status.style.display = 'block';
+
+      const regionEl = document.getElementById('f_region');
+      const seasonEl = document.getElementById('f_season');
+      const classEl = document.getElementById('f_class');
+
+      const eventDetails = {
+        year: document.getElementById('f_year').value,
+        title: title,
+        region: regionEl.parentElement.style.display !== 'none' ? regionEl.value : '',
+        season: seasonEl.parentElement.style.display !== 'none' ? seasonEl.value : '',
+        classes: classEl.parentElement.style.display !== 'none' ? Array.from(classEl.selectedOptions).map(o => o.value) : [],
+        templateName: template,
+        includesMinors: document.getElementById('includesMinors').value === 'Yes',
+        theme: document.getElementById('f_theme').value,
+        host: document.getElementById('f_host').value,
+        startDate: document.getElementById('f_startDate').value,
+        endDate: document.getElementById('f_endDate').value,
+        airports: document.querySelector('input[name="t_airports"]:checked').value === 'yes' ? getSelectedAirports() : '',
+        eligibility: document.querySelector('input[name="t_eligibility"]:checked').value === 'yes' ? document.getElementById('f_eligibility').value : '',
+        fees: document.querySelector('input[name="t_fees"]:checked').value === 'yes' ? document.getElementById('f_fees').value : '',
+        regStartDate: (function() {
+          let val = document.getElementById('f_regStartDate').value || '';
+          if (val && !val.includes('T')) val += 'T00:01';
+          else if (val && val.endsWith('T00:00')) val = val.replace('T00:00', 'T00:01');
+          return val;
+        })(),
+        regEndDate: (function() {
+          let val = document.getElementById('f_regEndDate').value || '';
+          if (val && !val.includes('T')) val += 'T23:59';
+          else if (val && val.endsWith('T00:00')) val = val.replace('T00:00', 'T23:59');
+          return val;
+        })(),
+        regStartTimestamp: (function() {
+          let val = document.getElementById('f_regStartDate').value || '';
+          if (!val) return null;
+          if (!val.includes('T')) val += 'T00:01';
+          else if (val.endsWith('T00:00')) val = val.replace('T00:00', 'T00:01');
+          const d = new Date(val);
+          return !isNaN(d.getTime()) ? d.getTime() : null;
+        })(),
+        regEndTimestamp: (function() {
+          let val = document.getElementById('f_regEndDate').value || '';
+          if (!val) return null;
+          if (!val.includes('T')) val += 'T23:59';
+          else if (val.endsWith('T00:00')) val = val.replace('T00:00', 'T23:59');
+          const d = new Date(val);
+          return !isNaN(d.getTime()) ? d.getTime() : null;
+        })(),
+        userTimeZone: updateTimeZoneUI(),
+        maxAttendees: document.getElementById('f_maxAttendees').value,
+        orgName: document.getElementById('f_orgname').value,
+        contactEmail: document.getElementById('f_contactemail').value
+      };
+
+      const selectedFields = [];
+      document.querySelectorAll('.field-checkbox:checked').forEach(cb => {
+        const found = masterDictionary.find(d => d.name === cb.value);
+        selectedFields.push(found || { category: 'Custom', name: cb.value, type: 'Text', required: false });
+      });
+
+      const selectedLanguages = [];
+      if (document.querySelector('input[name="t_translate"]:checked').value === 'yes') {
+        document.querySelectorAll('.lang-checkbox:checked').forEach(cb => selectedLanguages.push(cb.value));
+      }
+
+      google.script.run
+        .withSuccessHandler(function(response) {
+          btn.disabled = false;
+          btn.textContent = 'Create Event Form & Response Workbook';
+          manageLoadedOnce = false; // Force Manage tab refresh on next visit
+          status.className = 'alert alert-success';
+          let html = `
+            <h3 style="margin-top:0;">Provisioning Complete!</h3>
+            <p>Your event assets have been created and you have been granted Editor access:</p>
+            <ul>
+              <li><a href="${escapeHtml(response.publishedUrl)}" target="_blank">🌐 Responder Link (Live Google Form)</a></li>
+              <li><a href="${escapeHtml(response.editUrl)}" target="_blank">✏️ Edit Google Form</a></li>
+              <li><a href="${escapeHtml(response.sheetUrl)}" target="_blank">📊 Open Response Workbook</a></li>
+          `;
+          if (response.publicTransportUrl) {
+            html += `<li><a href="${escapeHtml(response.publicTransportUrl)}" target="_blank">🚗 Open Public Driver Signup Sheet</a></li>`;
+          }
+          if (response.folderUrl) {
+            html += `<li><a href="${escapeHtml(response.folderUrl)}" target="_blank">📁 Open Event Shared Drive Folder</a></li>`;
+          }
+          const guideUrl = response.guideUrl || USER_CONTEXT.guideUrl;
+          if (guideUrl) {
+            html += `<li><a href="${escapeHtml(guideUrl)}" target="_blank">📖 Open Host Church &amp; Coordinator Guide</a>${response.guideShortcutCreated ? ' <em>(shortcut added to Event Folder)</em>' : ''}</li>`;
+          }
+          html += `</ul>
+            <button type="button" class="btn btn-teal btn-sm" onclick="switchTab('manage')">Open in Manage Active Events →</button>
+          `;
+          status.innerHTML = html;
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          btn.textContent = 'Create Event Form & Response Workbook';
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Provisioning Failed:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .generateForm({
+          eventDetails: eventDetails,
+          selectedFields: selectedFields,
+          languages: selectedLanguages
+        });
+    }
+
+    // =========================================================================
+    // TAB 2: MANAGE ACTIVE EVENTS
+    // =========================================================================
+    let monitoredEvents = [];
+
+    function loadEvents() {
+      document.getElementById('m_loadingEvents').style.display = 'block';
+      document.getElementById('manageStatus').style.display = 'none';
+      google.script.run
+        .withSuccessHandler(onEventsLoaded)
+        .withFailureHandler(function(err) {
+          document.getElementById('m_loadingEvents').style.display = 'none';
+          const st = document.getElementById('manageStatus');
+          st.className = 'alert alert-error';
+          st.innerHTML = '<strong>Error loading events:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+          st.style.display = 'block';
+        })
+        .getMonitoredEvents();
+    }
+
+    function onEventsLoaded(events) {
+      document.getElementById('m_loadingEvents').style.display = 'none';
+      const select = document.getElementById('m_eventSelect');
+      const container = document.getElementById('m_eventSelectContainer');
+
+      monitoredEvents = events || [];
+      select.innerHTML = '<option value="">-- Choose Event --</option>';
+      container.style.display = 'block';
+
+      if (monitoredEvents.length === 0) {
+        select.innerHTML = '<option value="">No active monitored events found for your account</option>';
+        select.disabled = true;
+        document.getElementById('m_eventDetails').style.display = 'none';
+        return;
+      }
+      select.disabled = false;
+
+      monitoredEvents.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+      monitoredEvents.forEach(ev => {
+        const opt = document.createElement('option');
+        opt.value = ev.formId;
+        opt.text = (ev.title && ev.title.trim()) ? ev.title : ('Event (ID: ' + ev.formId.substring(0, 8) + '...)');
+        select.appendChild(opt);
+      });
+    }
+
+    function updateEventTimeZoneUI(ev) {
+      let browserTz = 'America/New_York';
+      try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'; } catch (e) {}
+      let tz = '';
+      if (ev && ev.title) tz = resolveChurchTimeZoneClient(ev.title);
+      if (!tz && ev && ev.config && ev.config.timeZone) tz = ev.config.timeZone;
+      if (!tz) tz = browserTz;
+      document.querySelectorAll('#tabManage .tz-label').forEach(el => { el.textContent = `(${tz} - Host Church Time)`; });
+      if (ev && ev.config) ev.config.timeZone = tz;
+      return tz;
+    }
+
+    function formatTimestampToLocal(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      if (isNaN(d.getTime())) return '';
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function parseLocalToTimestamp(localStr) {
+      if (!localStr) return null;
+      const [datePart, timePart] = localStr.split('T');
+      if (!datePart) return null;
+      const [y, m, d] = datePart.split('-');
+      const [hr, min] = timePart ? timePart.split(':') : [0, 0];
+      const dt = new Date(y, m - 1, d, hr || 0, min || 0);
+      return isNaN(dt.getTime()) ? null : dt.getTime();
+    }
+
+    function onEventSelect() {
+      const formId = document.getElementById('m_eventSelect').value;
+      const detailsDiv = document.getElementById('m_eventDetails');
+      const status = document.getElementById('manageStatus');
+      status.style.display = 'none';
+
+      if (!formId) {
+        detailsDiv.style.display = 'none';
+        return;
+      }
+      const ev = monitoredEvents.find(e => e.formId === formId);
+      if (!ev) return;
+
+      detailsDiv.style.display = 'block';
+      if (ev.config) {
+        document.getElementById('m_startDate').value = formatTimestampToLocal(ev.config.start);
+        document.getElementById('m_endDate').value = formatTimestampToLocal(ev.config.end);
+        document.getElementById('m_maxAttendees').value = ev.config.max || '';
+        document.getElementById('m_contactEmail').value = ev.config.contactEmail || '';
+      }
+      updateManageLinks(ev);
+
+      const banner = document.getElementById('m_statusBanner');
+      banner.style.backgroundColor = '#fffbeb';
+      banner.style.color = '#92400e';
+      banner.style.border = '1px solid #fde68a';
+      document.getElementById('m_statusBadgeText').innerHTML = '<span class="spinner"></span> Checking live status...';
+      document.getElementById('m_capacityBadgeText').innerText = 'Loading counts...';
+
+      google.script.run
+        .withSuccessHandler(function(details) {
+          Object.assign(ev, details);
+          if (details.config) ev.config = details.config;
+          updateEventTimeZoneUI(ev);
+          document.getElementById('m_startDate').value = formatTimestampToLocal(ev.config.start);
+          document.getElementById('m_endDate').value = formatTimestampToLocal(ev.config.end);
+          document.getElementById('m_eventStartDate').value = formatTimestampToLocal(ev.config.eventStart);
+          document.getElementById('m_eventEndDate').value = formatTimestampToLocal(ev.config.eventEnd);
+          document.getElementById('m_maxAttendees').value = ev.config.max || '';
+          document.getElementById('m_contactEmail').value = ev.config.contactEmail || '';
+          updateManageLinks(ev);
+          updateStatusBanner(ev);
+        })
+        .withFailureHandler(function(err) {
+          banner.style.backgroundColor = '#fef2f2';
+          banner.style.color = '#991b1b';
+          document.getElementById('m_statusBadgeText').innerText = 'Status check failed: ' + (err && err.message ? err.message : err);
+        })
+        .getEventDetails(formId);
+
+      google.script.run
+        .withSuccessHandler(function(tInfo) {
+          const linkCont = document.getElementById('m_publicTransportLinkContainer');
+          const link = document.getElementById('m_publicTransportLink');
+          const statusText = document.getElementById('m_transportStatusText');
+          if (tInfo && tInfo.configured) {
+            statusText.textContent = `Connected (${tInfo.pickupCount} pickups, ${tInfo.dropoffCount} drop-offs).`;
+            if (tInfo.publicSheetUrl) {
+              link.href = tInfo.publicSheetUrl;
+              linkCont.style.display = 'block';
+            }
+          } else {
+            statusText.textContent = 'Public driver sheet is not yet setup for this event.';
+            linkCont.style.display = 'none';
+          }
+        })
+        .getTransportationStatusByFormId(formId);
+    }
+
+    function updateManageLinks(ev) {
+      const lLive = document.getElementById('m_linkLiveForm');
+      const lEdit = document.getElementById('m_linkEditForm');
+      const lSheet = document.getElementById('m_linkSheet');
+      lLive.style.display = ev.publishedUrl ? 'inline-flex' : 'none';
+      if (ev.publishedUrl) lLive.href = ev.publishedUrl;
+      lEdit.style.display = ev.editUrl ? 'inline-flex' : 'none';
+      if (ev.editUrl) lEdit.href = ev.editUrl;
+      lSheet.style.display = ev.sheetUrl ? 'inline-flex' : 'none';
+      if (ev.sheetUrl) lSheet.href = ev.sheetUrl;
+    }
+
+    function updateStatusBanner(ev) {
+      const banner = document.getElementById('m_statusBanner');
+      const statusText = document.getElementById('m_statusBadgeText');
+      const capacityText = document.getElementById('m_capacityBadgeText');
+      const toggleBtn = document.getElementById('m_toggleAcceptBtn');
+      const now = Date.now();
+
+      if (ev.isOpen) {
+        banner.style.backgroundColor = '#f0fdf4';
+        banner.style.color = '#14532d';
+        banner.style.border = '1px solid #bbf7d0';
+        statusText.innerHTML = '🟢 <strong>Status: OPEN</strong> (Accepting Responses)';
+        toggleBtn.innerText = 'Force Close Form';
+      } else {
+        const isScheduled = ev.config && ev.config.start && now < ev.config.start;
+        if (isScheduled) {
+          banner.style.backgroundColor = '#fffbeb';
+          banner.style.color = '#92400e';
+          banner.style.border = '1px solid #fde68a';
+          statusText.innerHTML = '🟡 <strong>Status: SCHEDULED</strong> (Opens at Start Date)';
+        } else {
+          banner.style.backgroundColor = '#fef2f2';
+          banner.style.color = '#991b1b';
+          banner.style.border = '1px solid #fecaca';
+          statusText.innerHTML = '🔴 <strong>Status: CLOSED</strong> (Not Accepting Responses)';
+        }
+        toggleBtn.innerText = 'Open Form Now';
+      }
+
+      const count = ev.registrantCount || 0;
+      if (ev.config && ev.config.max) {
+        const remaining = Math.max(0, ev.config.max - count);
+        capacityText.innerHTML = `👥 <strong>${count} / ${ev.config.max}</strong> Registrants (${remaining} spots remaining)`;
+      } else {
+        capacityText.innerHTML = `👥 <strong>${count}</strong> Registrants (No limit)`;
+      }
+    }
+
+    function syncFromSystemLog() {
+      const btn = document.getElementById('m_syncBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Scanning System Log for active events...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          status.className = 'alert alert-success';
+          status.innerHTML = '<strong>Synced:</strong> ' + escapeHtml(res && res.message ? res.message : res);
+          loadEvents();
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Sync failed:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .syncActiveEventsFromSystemLog();
+    }
+
+    function saveChanges() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const btn = document.getElementById('m_saveBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Saving changes...';
+      status.style.display = 'block';
+
+      const ev = monitoredEvents.find(e => e.formId === formId);
+      const updatedConfig = {
+        start: parseLocalToTimestamp(document.getElementById('m_startDate').value),
+        end: parseLocalToTimestamp(document.getElementById('m_endDate').value),
+        eventStart: parseLocalToTimestamp(document.getElementById('m_eventStartDate').value),
+        eventEnd: parseLocalToTimestamp(document.getElementById('m_eventEndDate').value),
+        isExactEnd: !!document.getElementById('m_endDate').value,
+        max: document.getElementById('m_maxAttendees').value ? parseInt(document.getElementById('m_maxAttendees').value, 10) : null,
+        contactEmail: document.getElementById('m_contactEmail').value.trim() || 'us.events@tjc.org',
+        timeZone: ev && ev.config && ev.config.timeZone ? ev.config.timeZone : undefined
+      };
+
+      google.script.run
+        .withSuccessHandler(function() {
+          btn.disabled = false;
+          status.className = 'alert alert-success';
+          status.innerHTML = '<strong>Success!</strong> Event settings saved.';
+          if (ev) {
+            Object.assign(ev.config, updatedConfig);
+            updateStatusBanner(ev);
+          }
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .updateMonitoredEvent(formId, updatedConfig);
+    }
+
+    function toggleFormStatus() {
+      const formId = document.getElementById('m_eventSelect').value;
+      const ev = monitoredEvents.find(e => e.formId === formId);
+      if (!ev) return;
+      const newStatus = !ev.isOpen;
+      if (!confirm(`Are you sure you want to ${newStatus ? 'OPEN the form to accept responses' : 'CLOSE the form to reject new responses'}?`)) return;
+
+      const btn = document.getElementById('m_toggleAcceptBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      btn.innerText = 'Updating...';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          ev.isOpen = res.isOpen;
+          updateStatusBanner(ev);
+          status.className = 'alert alert-success';
+          status.innerHTML = ev.isOpen ? '<strong>Success:</strong> Form is now OPEN.' : '<strong>Success:</strong> Form is now CLOSED.';
+          status.style.display = 'block';
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          updateStatusBanner(ev);
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+          status.style.display = 'block';
+        })
+        .toggleEventAcceptingResponses(formId, newStatus);
+    }
+
+    function archiveEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      const ev = monitoredEvents.find(e => e.formId === formId);
+      if (!ev) return;
+      if (!confirm(`Archive "${ev.title}"?\n\nThis will close the form, remove it from active monitoring, and release its background trigger without deleting any forms or data.`)) return;
+
+      const btn = document.getElementById('m_archiveBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      btn.innerText = 'Archiving...';
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Archiving event and releasing background trigger...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function() {
+          btn.disabled = false;
+          btn.innerText = 'Archive Event';
+          status.className = 'alert alert-success';
+          status.innerHTML = '<strong>Success!</strong> Event archived and trigger released.';
+          document.getElementById('m_eventDetails').style.display = 'none';
+          loadEvents();
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          btn.innerText = 'Archive Event';
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error archiving event:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .archiveMonitoredEvent(formId);
+    }
+
+    function syncLodgingAndRoomsForCurrentEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const btn = document.getElementById('m_syncLodgingBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Syncing Lodging, Check-In &amp; Change Log tabs...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          status.className = (res && res.success) ? 'alert alert-success' : 'alert alert-error';
+          status.innerHTML = (res && res.success ? '<strong>Success!</strong> ' : '<strong>Notice:</strong> ') + escapeHtml(res ? res.message : 'Done').replace(/\n/g, '<br>');
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .syncLodgingAndRoomsByFormId(formId);
+    }
+
+    function importRoomsForCurrentEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const sourceUrl = document.getElementById('m_hostRoomSheetUrl').value.trim();
+      const status = document.getElementById('manageStatus');
+      if (!sourceUrl) {
+        status.className = 'alert alert-error';
+        status.innerHTML = '<strong>Required:</strong> Paste the Host Church Room Sheet URL or tab name first.';
+        status.style.display = 'block';
+        return;
+      }
+      const btn = document.getElementById('m_importRoomsBtn');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Importing rooms into Room Inventory...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          status.className = (res && res.success) ? 'alert alert-success' : 'alert alert-error';
+          status.innerHTML = (res && res.success ? '<strong>Success!</strong> ' : '<strong>Notice:</strong> ') + escapeHtml(res ? res.message : 'Done').replace(/\n/g, '<br>');
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .importHostChurchRoomsForEvent(formId, sourceUrl);
+    }
+
+    function rebuildDashboardForCurrentEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const btn = document.getElementById('m_rebuildDashboardBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Rebuilding Summary Dashboard...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          status.className = 'alert alert-success';
+          status.innerHTML = '<strong>Success!</strong> ' + escapeHtml(res && res.message ? res.message : 'Summary Dashboard rebuilt.');
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .rebuildSummaryDashboardByFormId(formId);
+    }
+
+    function syncTransportationForCurrentEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const btn = document.getElementById('m_syncTransportBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Syncing transportation runs and drivers...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          status.className = (res && res.success) ? 'alert alert-success' : 'alert alert-error';
+          status.innerHTML = (res && res.success ? '<strong>Success!</strong> ' : '<strong>Notice:</strong> ') + escapeHtml(res ? res.message : 'Done').replace(/\n/g, '<br>');
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .syncTransportationByFormId(formId);
+    }
+
+    function generatePublicTransportForCurrentEvent() {
+      const formId = document.getElementById('m_eventSelect').value;
+      if (!formId) return;
+      const btn = document.getElementById('m_generatePublicSheetBtn');
+      const status = document.getElementById('manageStatus');
+      btn.disabled = true;
+      status.className = 'alert alert-loading';
+      status.innerHTML = '<span class="spinner"></span> Creating Public Driver Signup sheet...';
+      status.style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function(res) {
+          btn.disabled = false;
+          if (res && res.success) {
+            status.className = 'alert alert-success';
+            status.innerHTML = '<strong>Success!</strong> ' + escapeHtml(res.message || 'Public driver sheet created.').replace(/\n/g, '<br>');
+            if (res.sheetUrl) {
+              document.getElementById('m_publicTransportLink').href = res.sheetUrl;
+              document.getElementById('m_publicTransportLinkContainer').style.display = 'block';
+            }
+          } else {
+            status.className = 'alert alert-error';
+            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(res ? res.message : 'Failed to create sheet.');
+          }
+        })
+        .withFailureHandler(function(err) {
+          btn.disabled = false;
+          status.className = 'alert alert-error';
+          status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : err);
+        })
+        .generatePublicTransportationByFormId(formId);
+    }
+  </script>
+</body>
+</html>

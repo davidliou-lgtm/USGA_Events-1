@@ -39,7 +39,8 @@ function getTransportationSettings(masterSs) {
     arrivalClusterWindowMinutes: 30,
     departureClusterWindowMinutes: 30,
     coordinatorPhone: "",
-    coordinatorName: "Transportation Team"
+    coordinatorName: "Transportation Team",
+    syncPaused: false
   };
 
   if (!masterSs) return config;
@@ -63,6 +64,7 @@ function getTransportationSettings(masterSs) {
     if (key === "DepartureClusterWindowMinutes" && !isNaN(Number(val))) config.departureClusterWindowMinutes = parseInt(val, 10);
     if ((key === "CoordinatorPhone" || key === "HostChurchContact") && val) config.coordinatorPhone = String(val).trim();
     if (key === "CoordinatorName" && val) config.coordinatorName = String(val).trim();
+    if (key === "TransportationSyncPaused" && String(val).trim().toLowerCase() === "true") config.syncPaused = true;
   }
 
   // Extract ID from URL if only URL was saved
@@ -150,9 +152,10 @@ function formatTransportPhone(val) {
  * Parses diverse date inputs (Date objects, strings) into structured representations.
  * 
  * @param {*} rawDate
+ * @param {string} [timeZone] - Optional IANA timezone (defaults to script timezone).
  * @returns {{ dateObj: Date|null, isoDate: string, mmdd: string, displayDate: string }}
  */
-function normalizeDate(rawDate) {
+function normalizeDate(rawDate, timeZone) {
   if (!rawDate) {
     return { dateObj: null, isoDate: "", mmdd: "0000", displayDate: "Date TBA" };
   }
@@ -166,7 +169,7 @@ function normalizeDate(rawDate) {
   }
 
   if (d && !isNaN(d.getTime())) {
-    const tz = Session.getScriptTimeZone();
+    const tz = timeZone || Session.getScriptTimeZone();
     const mmdd = Utilities.formatDate(d, tz, "MMdd");
     const isoDate = Utilities.formatDate(d, tz, "yyyy-MM-dd");
     const displayDate = Utilities.formatDate(d, tz, "EEE MM/dd");
@@ -189,18 +192,19 @@ function normalizeDate(rawDate) {
  * Parses time inputs (Date objects, "2:30 PM", "14:30") into minutes from midnight and display strings.
  * 
  * @param {*} rawTime
+ * @param {string} [timeZone] - Optional IANA timezone (defaults to script timezone).
  * @returns {{ minutes: number, hhmm: string, displayTime: string }}
  */
-function normalizeTime(rawTime) {
+function normalizeTime(rawTime, timeZone) {
   if (!rawTime) {
     return { minutes: 9999, hhmm: "0000", displayTime: "Time TBA" };
   }
 
   if (rawTime instanceof Date) {
-    const tz = Session.getScriptTimeZone();
-    const minutes = rawTime.getHours() * 60 + rawTime.getMinutes();
+    const tz = timeZone || Session.getScriptTimeZone();
     const hhmm = Utilities.formatDate(rawTime, tz, "HHmm");
     const displayTime = Utilities.formatDate(rawTime, tz, "h:mm a");
+    const minutes = parseInt(hhmm.substring(0, 2), 10) * 60 + parseInt(hhmm.substring(2, 4), 10);
     return { minutes: minutes, hhmm: hhmm, displayTime: displayTime };
   }
 
@@ -271,9 +275,10 @@ function generateTripSubId(type, hub, carrier, mmdd, hhmm, slotLetter) {
  * @param {string} travelType - 'PICKUP' or 'DROPOFF'.
  * @param {number} maxPerCar - Maximum passengers per vehicle (default 4).
  * @param {number} windowMinutes - Threshold in minutes to combine flights (default 30).
+ * @param {string} [timeZone] - Optional IANA timezone of the source spreadsheet.
  * @returns {Array<Object>} List of clustered vehicle slot runs.
  */
-function clusterAndChunkTransportation(data, travelType, maxPerCar, windowMinutes) {
+function clusterAndChunkTransportation(data, travelType, maxPerCar, windowMinutes, timeZone) {
   if (!data || data.length <= 1) return [];
 
   const headers = data[0].map(h => String(h || "").trim());
@@ -300,8 +305,7 @@ function clusterAndChunkTransportation(data, travelType, maxPerCar, windowMinute
   for (let r = 1; r < data.length; r++) {
     const row = data[r];
     const status = statusIdx !== -1 ? String(row[statusIdx] || "").trim() : "Active";
-    const statusUpper = status.toUpperCase();
-    if (statusUpper === "CANCELLED" || statusUpper === "WAITLISTED") continue;
+    if (status.toUpperCase() === "CANCELLED") continue;
 
     const first = firstIdx !== -1 ? String(row[firstIdx] || "").trim() : "";
     const last = lastIdx !== -1 ? String(row[lastIdx] || "").trim() : "";
@@ -327,8 +331,8 @@ function clusterAndChunkTransportation(data, travelType, maxPerCar, windowMinute
       ? ((airline ? airline + " " : "") + (flight || "")).trim() 
       : ((carrier ? carrier + " " : "") + (trainNumber || "")).trim();
 
-    const normDate = normalizeDate(rawDate);
-    const normTime = normalizeTime(rawTime);
+    const normDate = normalizeDate(rawDate, timeZone);
+    const normTime = normalizeTime(rawTime, timeZone);
 
     activePassengers.push({
       rowIndex: r + 1, // 1-indexed sheet row
@@ -743,15 +747,11 @@ function pullDriversFromPublic(publicSs, masterSs) {
 
       // Update if driver info differs or is new
       if (currentDriver !== claim.driverName) {
-        const sanitizeText = (typeof formatSheetTextValue === 'function') 
-          ? formatSheetTextValue 
-          : (val, isPhone) => (val ? "'" + String(val).trim() : "");
-
-        if (dNameIdx !== -1) mData[r][dNameIdx] = sanitizeText(claim.driverName, false);
-        if (dPhoneIdx !== -1) mData[r][dPhoneIdx] = sanitizeText(claim.driverPhone, true);
+        if (dNameIdx !== -1) mData[r][dNameIdx] = claim.driverName;
+        if (dPhoneIdx !== -1) mData[r][dPhoneIdx] = claim.driverPhone;
         if (dNotesIdx !== -1) {
           const notesCombined = (claim.driverVehicle ? `[${claim.driverVehicle}] ` : "") + claim.driverNotes;
-          mData[r][dNotesIdx] = sanitizeText(notesCombined.trim(), false);
+          mData[r][dNotesIdx] = notesCombined.trim();
         }
         if (statusIdx !== -1) {
           const curStatus = String(mData[r][statusIdx] || "").trim();
@@ -788,6 +788,7 @@ function pullDriversFromPublic(publicSs, masterSs) {
 function pushTransportationToPublic(masterSs, publicSs, options) {
   options = options || {};
   const config = getTransportationSettings(masterSs);
+  const sheetTz = masterSs.getSpreadsheetTimeZone();
   const report = { pickupSlots: 0, dropoffSlots: 0, preservedClaims: 0 };
 
   const tabs = [
@@ -832,27 +833,74 @@ function pushTransportationToPublic(masterSs, publicSs, options) {
       ? config.arrivalClusterWindowMinutes 
       : config.departureClusterWindowMinutes;
     
-    const slots = clusterAndChunkTransportation(mData, tab.travelType, config.maxPassengersPerCar, windowMins);
+    const slots = clusterAndChunkTransportation(mData, tab.travelType, config.maxPassengersPerCar, windowMins, sheetTz);
+
+    const mHeaders = mData.length > 0 ? mData[0].map(h => String(h || "").trim()) : [];
+    const prevSubIdIdx = mHeaders.indexOf("Trip Sub-ID");
+    const mDriverNameIdx = mHeaders.indexOf("Driver Full Name");
+    const mDriverPhoneIdx = mHeaders.indexOf("Driver Phone Number");
+    const mDriverNotesIdx = mHeaders.indexOf("Driver Vehicle / Notes");
 
     // Step C: Build monolithic 2D array for Public sheet
     const publicRows = [];
     slots.forEach(slot => {
-      // Check if driver previously claimed this Sub-ID
+      // Check if driver previously claimed this Sub-ID (3-layer fallback)
       let dName = "";
       let dPhone = "";
       let dVehicle = "";
       let dNotes = "";
       let statusBadge = "🟢 OPEN";
 
-      if (existingClaims.has(slot.tripSubId)) {
-        const claim = existingClaims.get(slot.tripSubId);
-        dName = claim.name;
-        dPhone = claim.phone;
-        dVehicle = claim.vehicle;
-        dNotes = claim.notes;
+      let matchedClaim = existingClaims.has(slot.tripSubId)
+        ? existingClaims.get(slot.tripSubId)
+        : null;
+
+      // Layer 2: Match via previous Master Trip Sub-ID in Public sheet (handles time/merge Sub-ID changes)
+      if (!matchedClaim && prevSubIdIdx !== -1) {
+        for (let i = 0; i < slot.passengers.length; i++) {
+          const rIdx = slot.passengers[i].rowIndex - 1;
+          if (rIdx >= 1 && rIdx < mData.length) {
+            const prevSubId = String(mData[rIdx][prevSubIdIdx] || "").trim();
+            if (prevSubId && existingClaims.has(prevSubId)) {
+              matchedClaim = existingClaims.get(prevSubId);
+              break;
+            }
+          }
+        }
+      }
+
+      if (matchedClaim) {
+        dName = matchedClaim.name;
+        dPhone = matchedClaim.phone;
+        dVehicle = matchedClaim.vehicle;
+        dNotes = matchedClaim.notes;
         statusBadge = "🟡 CLAIMED";
         report.preservedClaims++;
         slot.driverName = dName;
+      } else if (mDriverNameIdx !== -1) {
+        // Layer 3: Fallback to Master driver columns if Public sheet is blank
+        for (let i = 0; i < slot.passengers.length; i++) {
+          const rIdx = slot.passengers[i].rowIndex - 1;
+          if (rIdx >= 1 && rIdx < mData.length) {
+            const masterDriver = String(mData[rIdx][mDriverNameIdx] || "").trim();
+            if (masterDriver) {
+              dName = masterDriver;
+              dPhone = mDriverPhoneIdx !== -1 ? formatTransportPhone(mData[rIdx][mDriverPhoneIdx]) : "";
+              const rawNotes = mDriverNotesIdx !== -1 ? String(mData[rIdx][mDriverNotesIdx] || "").trim() : "";
+              const bracketMatch = rawNotes.match(/^\[([^\]]+)\]\s*(.*)$/);
+              if (bracketMatch) {
+                dVehicle = bracketMatch[1].trim();
+                dNotes = bracketMatch[2].trim();
+              } else {
+                dNotes = rawNotes;
+              }
+              statusBadge = "🟡 CLAIMED";
+              report.preservedClaims++;
+              slot.driverName = dName;
+              break;
+            }
+          }
+        }
       }
 
       publicRows.push([
@@ -1077,6 +1125,7 @@ function generateDriverSummaryRoster(masterSs) {
   // Read drivers across Pickup and Drop-Off
   const driverMap = new Map();
 
+  const sheetTz = masterSs.getSpreadsheetTimeZone();
   ["Pickup", "Drop-Off"].forEach(sheetName => {
     const s = masterSs.getSheetByName(sheetName);
     if (!s || s.getLastRow() <= 1) return;
@@ -1103,8 +1152,8 @@ function generateDriverSummaryRoster(masterSs) {
       const slot = slotIdx !== -1 ? String(sData[r][slotIdx] || "").trim() : "";
       const notes = notesIdx !== -1 ? String(sData[r][notesIdx] || "").trim() : "";
       const pName = `${sData[r][firstIdx] || ""} ${sData[r][lastIdx] || ""}`.trim();
-      const dateStr = dateIdx !== -1 ? normalizeDate(sData[r][dateIdx]).displayDate : "";
-      const timeStr = timeIdx !== -1 ? normalizeTime(sData[r][timeIdx]).displayTime : "";
+      const dateStr = dateIdx !== -1 ? normalizeDate(sData[r][dateIdx], sheetTz).displayDate : "";
+      const timeStr = timeIdx !== -1 ? normalizeTime(sData[r][timeIdx], sheetTz).displayTime : "";
 
       if (!driverMap.has(dName)) {
         driverMap.set(dName, {
@@ -1439,94 +1488,63 @@ function installTransportationSyncTrigger(masterSs) {
  * and any standalone event spreadsheets registered in `PublicTransportEventSheetIds`.
  */
 function backgroundTransportationSync() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) {
-    Logger.log("backgroundTransportationSync: Previous execution still active. Skipping turn.");
-    return;
-  }
-
-  const startTime = Date.now();
-  const MAX_RUNTIME_MS = 4.5 * 60 * 1000; // Cap at 4.5 minutes to stay well within 6-minute limit
   const syncedSheetIds = new Set();
 
+  // 1. Active Spreadsheet (if any)
   try {
-    // 1. Active Spreadsheet (if any)
-    try {
-      const ss = SpreadsheetApp.getActiveSpreadsheet();
-      if (ss) {
-        const config = getTransportationSettings(ss);
-        if (config.publicTransportSheetId) {
-          syncTransportation(ss, { isLightweight: true, failSilentlyOnLock: true });
-          syncedSheetIds.add(ss.getId());
-        }
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    if (ss) {
+      const config = getTransportationSettings(ss);
+      if (config.publicTransportSheetId && !config.syncPaused) {
+        syncTransportation(ss);
+        syncedSheetIds.add(ss.getId());
       }
-    } catch (err) {
-      Logger.log("Background Transportation Sync (Active SS) Error: " + err.message);
+    }
+  } catch (err) {
+    Logger.log("Background Transportation Sync (Active SS) Error: " + err.message);
+  }
+
+  // 2. Monitored Events in FormsToMonitor
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
+    for (const formId in formsToMonitor) {
+      const cfg = formsToMonitor[formId];
+      if (!cfg || (!cfg.sheetId && !cfg.sheetUrl)) continue;
+      try {
+        const targetSs = cfg.sheetId
+          ? SpreadsheetApp.openById(cfg.sheetId)
+          : SpreadsheetApp.openByUrl(cfg.sheetUrl);
+        if (!targetSs || syncedSheetIds.has(targetSs.getId())) continue;
+        const tConfig = getTransportationSettings(targetSs);
+        if (tConfig.publicTransportSheetId && !tConfig.syncPaused) {
+          syncTransportation(targetSs);
+          syncedSheetIds.add(targetSs.getId());
+        }
+      } catch (innerErr) {
+        Logger.log(`Background Transportation Sync skipped for form ${formId}: ${innerErr.message}`);
+      }
     }
 
-    // 2. Monitored Events in FormsToMonitor
-    try {
-      const props = PropertiesService.getScriptProperties();
-      const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
-      const now = Date.now();
-
-      for (const formId in formsToMonitor) {
-        if (Date.now() - startTime > MAX_RUNTIME_MS) {
-          Logger.log("backgroundTransportationSync: Time budget reached. Remaining events deferred.");
-          break;
+    // 3. Any additional event sheets registered via PublicTransportEventSheetIds
+    const trackedIds = JSON.parse(props.getProperty("PublicTransportEventSheetIds") || "[]");
+    for (let i = 0; i < trackedIds.length; i++) {
+      const sheetId = trackedIds[i];
+      if (!sheetId || syncedSheetIds.has(sheetId)) continue;
+      try {
+        const targetSs = SpreadsheetApp.openById(sheetId);
+        if (!targetSs) continue;
+        const tConfig = getTransportationSettings(targetSs);
+        if (tConfig.publicTransportSheetId && !tConfig.syncPaused) {
+          syncTransportation(targetSs);
+          syncedSheetIds.add(sheetId);
         }
-
-        const cfg = formsToMonitor[formId];
-        if (!cfg) continue;
-
-        // Active Event Filter: Only sync events within 14 days before or 7 days after event date
-        const evDate = cfg.eventStart || cfg.es || cfg.start || cfg.s;
-        if (evDate && (now < evDate - 14 * 86400000 || now > evDate + 7 * 86400000)) {
-          continue;
-        }
-
-        const sheetId = cfg.sheetId || cfg.sid || (cfg.sheetUrl ? (cfg.sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || [])[1] : null);
-        if (!sheetId || syncedSheetIds.has(sheetId)) continue;
-
-        try {
-          const targetSs = SpreadsheetApp.openById(sheetId);
-          if (!targetSs) continue;
-          const tConfig = getTransportationSettings(targetSs);
-          if (tConfig.publicTransportSheetId) {
-            syncTransportation(targetSs, { isLightweight: true, failSilentlyOnLock: true });
-            syncedSheetIds.add(sheetId);
-          }
-        } catch (innerErr) {
-          Logger.log(`Background Transportation Sync skipped for form ${formId}: ${innerErr.message}`);
-        }
+      } catch (innerErr) {
+        Logger.log(`Background Transportation Sync skipped for sheet ID ${sheetId}: ${innerErr.message}`);
       }
-
-      // 3. Any additional event sheets registered via PublicTransportEventSheetIds
-      const trackedIds = JSON.parse(props.getProperty("PublicTransportEventSheetIds") || "[]");
-      for (let i = 0; i < trackedIds.length; i++) {
-        if (Date.now() - startTime > MAX_RUNTIME_MS) {
-          Logger.log("backgroundTransportationSync: Time budget reached during tracked sheets.");
-          break;
-        }
-        const sheetId = trackedIds[i];
-        if (!sheetId || syncedSheetIds.has(sheetId)) continue;
-        try {
-          const targetSs = SpreadsheetApp.openById(sheetId);
-          if (!targetSs) continue;
-          const tConfig = getTransportationSettings(targetSs);
-          if (tConfig.publicTransportSheetId) {
-            syncTransportation(targetSs, { isLightweight: true, failSilentlyOnLock: true });
-            syncedSheetIds.add(sheetId);
-          }
-        } catch (innerErr) {
-          Logger.log(`Background Transportation Sync skipped for sheet ID ${sheetId}: ${innerErr.message}`);
-        }
-      }
-    } catch (err) {
-      Logger.log("Background Transportation Sync (Monitored Events) Error: " + err.message);
     }
-  } finally {
-    lock.releaseLock();
+  } catch (err) {
+    Logger.log("Background Transportation Sync (Monitored Events) Error: " + err.message);
   }
 }
 
@@ -1656,6 +1674,7 @@ function installTransportationTriggerMenu() {
  */
 function getTransportationStatusByFormId(formId) {
   if (!formId) throw new Error("No event selected.");
+  if (typeof assertCallerCanAccessEvent_ === "function") assertCallerCanAccessEvent_(formId);
 
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
@@ -1699,6 +1718,7 @@ function getTransportationStatusByFormId(formId) {
  */
 function syncTransportationByFormId(formId) {
   if (!formId) throw new Error("No event selected.");
+  if (typeof assertCallerCanAccessEvent_ === "function") assertCallerCanAccessEvent_(formId);
 
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');
@@ -1726,6 +1746,7 @@ function syncTransportationByFormId(formId) {
  */
 function generatePublicTransportationByFormId(formId) {
   if (!formId) throw new Error("No event selected.");
+  if (typeof assertCallerCanAccessEvent_ === "function") assertCallerCanAccessEvent_(formId);
 
   const props = PropertiesService.getScriptProperties();
   const formsToMonitor = JSON.parse(props.getProperty('FormsToMonitor') || '{}');

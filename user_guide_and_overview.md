@@ -41,7 +41,7 @@ Follow these five steps in the Form Generator to create a complete registration 
 
 * **Step 2: Configure Event Information**
   * **Event Template:** Select your event type (e.g., *Student Spiritual Convocation (SSC)*, *National Youth Ministry Conference (NYMC)*, or *General Event*).
-  * **Region, Season & Year:** Selecting these will automatically generate the official event title.
+  * **Region, Season & Year:** Selecting these will automatically generate the official event title. (For *Music Ministry Program (MMP)*, Region is optional and Season is omitted.)
   * **Classes (SSC only):** Check the specific student levels attending (e.g., E2, J1, J2, S1).
   * **Includes Minors:** Switch this toggle to **ON** if your event includes attendees under 18. This automatically includes youth safeguarding policies, parental consent, and emergency contact fields.
   * **Contact Email:** Enter your official coordinator email or group alias (e.g., `us.events@tjc.org`).
@@ -73,11 +73,12 @@ You can manage your event at any time after generation by clicking **USGA Events
   * 🟢 **OPEN:** Registration is live and accepting submissions.
   * 🟡 **SCHEDULED:** Registration is configured and will open automatically on your scheduled start date.
   * 🔴 **CLOSED:** Registration has closed or reached maximum capacity.
+* **Closed events stay listed:** An event remains in the dropdown after its registration closes (shown as 🔴 CLOSED) and is removed only after the event itself has concluded (archived automatically 1 day after the end of its Event End Date).
 * **Sync Missing Events:** If an event previously created does not appear in your dropdown list, click **🔄 Sync Events** at the top of the sidebar (or run **USGA Events > Advanced Maintenance > Sync Active Events from System Log**).
 * **Quick Links:** Open the Live Form, Edit Form, or Response Sheet with a single click.
 * **Update Deadlines or Capacity Caps:** Modify the event dates, registration window, or attendee limit, then click **Save Changes**.
 * **Manually Open or Close:** Click **Open Form Now** to open registration early, or **Force Close Form** to stop accepting submissions immediately.
-* **Archive Completed Events:** When an event is finished, click **Archive Event**. This safely closes the form and unregisters it from the live monitoring system while keeping all your forms, spreadsheets, and registration records completely safe.
+* **Archive Completed Events:** Events are archived automatically one day after the end of the day they conclude (the end date comes from the System Log **Event End Date**, which **Sync Events** fills in from the form description if it is blank; if it still can't be found, 3 days after the start date is assumed). To archive one sooner, click **Archive Event**. This safely closes the form and unregisters it from the live monitoring system while keeping all your forms, spreadsheets, and registration records completely safe.
 
 ### 3. Managing Event Logistics (Spreadsheet Overview)
 
@@ -103,7 +104,7 @@ When attendees register, their data automatically populates the specialized tabs
 
 * **Lodging Sheet (Dedicated Host Church Rooming):**
   * Automatically filters to **only participants staying at the host church** (keeping the lodging view clean and uncluttered by non-lodging registrants).
-  * Consolidates all lodging-specific questions: arrival/departure lodging dates, sleeping bag/pillow requests, sleep preferences & habits, and special accommodations.
+  * Consolidates all lodging-specific questions: `Arrival Date`, `Departure Date`, pre/post-event lodging flags, sleeping bag/pillow requests, sleep preferences & habits, and special accommodations.
   * **Room Assignment Dropdown:** Linked directly to the *Room Inventory* sheet. Selecting a room automatically displays the building and updates room capacity counts. If a participant later changes their response to self-arranged lodging, their row is marked `CANCELLED` with a strikethrough so their room spot is freed up immediately.
   * **Manual Columns:** Assign *Room Assignment*, *Building*, *Bed / Spot*, and *Lodging Notes* without interfering with automated registration sorting.
 
@@ -113,8 +114,9 @@ When attendees register, their data automatically populates the specialized tabs
   * **Live Room Rosters:** Column I (*Assigned Occupants*) automatically lists every person assigned to each room in real time.
   * **Importing Existing Room Lists:** Host churches can either copy-paste their room lists directly into Columns A–E of *Room Inventory*, or coordinators can use the **Import Host Church Rooms** tool in **Manage Active Events** (or **USGA Events > Advanced Maintenance**) to import from an external Google Sheet URL in seconds.
 
-* **Summary Dashboard & Airport Summary:**
-  * **Summary Dashboard:** Provides at-a-glance charts and counts for gender breakdowns, meals, church lodging requests, total room capacity vs. assigned occupants, and dietary needs.
+* **Daily Lodging Schedule, Summary Dashboard & Airport Summary:**
+  * **Daily Lodging Schedule:** Formula-driven nightly roster matrix showing which participants are staying each night (`✓`), with nightly Total, Male, and Female bed counts.
+  * **Summary Dashboard:** Provides at-a-glance counts for gender breakdowns, meals, church lodging requests, sleeping bag/pillow needs, total room capacity vs. assigned occupants, dietary needs, and right-hand per-day breakdown panels for pre/post-event lodging (by gender) and daily arrival/departure volume.
   * **Airport Summary:** Summarizes passenger arrival and departure volumes by airport code so you can schedule shuttles efficiently.
 
 ---

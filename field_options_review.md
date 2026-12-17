@@ -28,16 +28,28 @@ This document catalogs all fields in the Master Field Dictionary that contain pr
 
 ---
 
-### 3. Age Group (`My current age group`)
+### 3. Age Group (`My current age group` / `Age Group`)
 * **Category:** Personal & Contact Info
 * **Type:** Radio
-* **Choices:**
+* **Standard Choices (`My current age group`):**
   1. `12-14`
   2. `15-18`
   3. `19-25`
   4. `26-35`
   5. `36-50`
   6. `51+`
+* **Youth Fellowship Choices (`Age Group`, Required):**
+  1. `J2`
+  2. `College`
+  3. `Post-College and Above` *(Bilingual zh-TW: `Post-College and Above 大專以上／社青`)*
+  4. `Other:` *(write-in enabled via `.showOtherOption(true)`)*
+
+---
+
+### 3a. Local Church — Dynamic Regional List (`Local Church`, Option C)
+* **Category:** Personal & Contact Info
+* **Type:** Radio (when Region is selected) / Short Answer Text (national fallback)
+* **Choices:** Populated dynamically from the `Airport Mapping` tab matching the selected Region (`Central`, `East`, `NWR`, `SWR`), sorted alphabetically, with `.showOtherOption(true)` (`Other:`).
 
 ---
 
@@ -66,6 +78,10 @@ This document catalogs all fields in the Master Field Dictionary that contain pr
   2. `I am departing by flight` (Bilingual: `I am departing by flight 我搭乘飛機出發`)
   3. `I am departing by train/bus` (Bilingual: `I am departing by train/bus 我搭乘火車/巴士出發`)
   4. `I do not need dropoff` (Bilingual: `I do not need dropoff 我不需被接送`)
+* **`Will you need local transportation to off-site fellowship venue(s)?` (Radio, Required):**
+  1. `Yes` (Bilingual zh-TW: `Yes 是`)
+  2. `No` (Bilingual zh-TW: `No 否`)
+  3. `I will arrange my own ride` (Bilingual zh-TW: `I will arrange my own ride 我將自行安排交通`)
 
 ---
 
@@ -92,7 +108,8 @@ This document catalogs all fields in the Master Field Dictionary that contain pr
 ### 8. Event Attendance & Servitude
 * **`I will attend...` (Dropdown):** `In Person`, `Online`, `Attendance tentatively unsure`
 * **`Attendance commitment` (Radio):** `Full time`, `Part time`
-* **`Dates I will attend` (Checkboxes):** `Sunday`, `Monday`, `Tuesday`, `Wednesday`, `Thursday`, `Friday`, `Saturday`
+* **`Dates I will attend` (Checkboxes):** `Sunday`, `Monday`, `Tuesday`, `Wednesday`, `Thursday`, `Friday`, `Saturday` *(dynamically scoped to midnight-normalized event calendar dates `Day, Mon D` when `startDate`/`endDate` are provided)*
+* **`Meals Needed` (Checkboxes, Required):** `Friday Dinner`, `Saturday Breakfast`, `Saturday Lunch`, `Saturday Dinner`, `Sunday Breakfast`, `Sunday Lunch`, `I do not need any meals` *(dynamically scoped to time-aware per-day meals + `I do not need any meals` when `startDate`/`endDate` span 1–14 days)*
 * **`Are you in: College/Working` (Checkboxes):** `College`, `Working`, `Other`
 * **`What year are you in college?` (Dropdown):** `Freshman`, `Sophomore`, `Junior`, `Senior`, `Graduate Student`, `Other`
 * **`What is your current work status?` (Checkboxes):** `Full-time`, `Part-time`, `Self-employed`, `Unemployed`, `Student`

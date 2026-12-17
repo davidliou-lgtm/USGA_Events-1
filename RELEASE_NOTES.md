@@ -5,8 +5,20 @@ This document provides a complete, unified historical record of all versions, fe
 ---
 
 ## Table of Contents
-- [Version 2.10.2 (Current) - Security Hardening, Critical Auto-Responder & Performance Remediation](#version-2102)
-- [Version 2.10.1 - Event-Start Form Closure & Active Events Inactive Filter](#version-2101)
+- [Version 3.0.5 (Current) - Regional Youth Fellowship Template, Dynamic Meal Scoping & Full Repo Sync](#version-305)
+- [Version 3.0.4 - Transportation Sync Timezone Fix, Driver Claim Preservation & Per-Event Pause Toggle](#version-304)
+- [Version 3.0.3 - Submit Trigger Lifecycle Fix, Auto-Restore Utility & Confirmation Email Scope Fix](#version-303)
+- [Version 3.0.2 - Daily Lodging Schedule Event Anchoring, Date Header Format & Typo Highlighting](#version-302)
+- [Version 3.0.1 - Per-Day Lodging & Transit Dashboard Analytics, Lodging Travel Dates & Daily Lodging Schedule](#version-301)
+- [Version 3.0.0 - Hub-and-Spoke Self-Service Web App Portal, RBAC & Drive v3 Guide Shortcut](#version-300)
+- [Version 2.10.8 - Standardize Medical Consent Waiver Entity Language](#version-2108)
+- [Version 2.10.7 - Medical Consent Host Church Formatting Fix \& Existing Form Repair Utility](#version-2107)
+- [Version 2.10.6 - Event End Date Recovered from Form Descriptions \& Backfilled](#version-2106)
+- [Version 2.10.5 - Event End Date \& Archive One Day After the Event Concludes](#version-2105)
+- [Version 2.10.4 - Active Events Dropdown Lists All Unconcluded Events \& Archive Only After Event Concludes](#version-2104)
+- [Version 2.10.3 - Legal Release Language Synchronization, Birth Year Deprecation & Age Standardization](#version-2103)
+- [Version 2.10.2 - System Log Multi-Event Auto-Discovery, Shared Drive Form Resolution & NCC Archival](#version-2102)
+- [Version 2.10.1 - Comprehensive Security, Integrity, Quota Resilience & Lifecycle Hardening](#version-2101)
 - [Version 2.10.0 - System Log Linked Event Resolver & Zero-Copy Maintenance Workflows](#version-2100)
 - [Version 2.9.9 - Printable Check-In Sheet, Registration Change Log & Automatic Room Release](#version-299)
 - [Version 2.9.8 - Summary Dashboard Resilience, Dynamic Ingestion & Multilingual Formula Hardening](#version-298)
@@ -30,36 +42,255 @@ This document provides a complete, unified historical record of all versions, fe
 
 ---
 
+<a name="version-305"></a>
+## Version 3.0.5
+*December 2026*
+
+### Regional Youth Fellowship Template, Dynamic Meal Scoping & Full Repo Sync
+
+- **New Event Template (`Regional Youth Fellowship`, 45 fields)**:
+  - Adapted from the historical **2026 SWRYF Registration** form and standardized across `setupTemplates` in `Code.gs`, live `Templates` Row 21, `Sidebar.html`, and `WebAppUI.html` (20 standardized templates total).
+  - Combines standard USGA personal/contact/emergency safety fields, `Age Group` (`J2`, `College`, `Post-College and Above`, `Other`), `Voice part(s)`, `Dates I will attend`, `Meals Needed`, full Flight & Train/Bus arrival/departure branching, local off-site venue transportation, host-church lodging & bedding (`Sleeping Bag/Pillow`, `Sleep Preferences & Habits`, `Food/Medicine Restrictions`, `Other Special Needs/Accommodations`), standard `CONSENT AND WAIVERS` (`General Media Release Consent`, `Medical Consent and Liability Release Consent`, `Signature by Participant/Authorized Signatory`), and `Additional Comments`.
+  - Intentionally omits `Dress Code Agreement` and spiritual/servitude fields (`I am a baptized member...`, `I have received the Holy Spirit`, `Participant can help with the following`); excluded from `minorTemplates` so `includesMinors` defaults to `No` while preserving the standard minor toggle.
+- **New `Field Dictionary` Entries (`setupFieldDictionary` & Live `Field Dictionary` Tab — 101 fields)**:
+  - `Age Group` *(Personal & Contact Info, Radio, Required)*: `J2`, `College`, `Post-College and Above`, `Other`.
+  - `Meals Needed` *(Event-Specific Participation, Checkboxes, Required)*: `Friday Dinner`, `Saturday Breakfast`, `Saturday Lunch`, `Saturday Dinner`, `Sunday Breakfast`, `Sunday Lunch`, `I do not need any meals`.
+  - `Will you need local transportation to off-site fellowship venue(s)?` *(Other Travel Logistics, Radio, Required)*: `Yes`, `No`, `I will arrange my own ride`.
+- **Midnight-Normalized Attendance Dates, Dynamic Meal Scoping & Analytics (`Code.gs`)**:
+  - **Midnight Calendar-Day Normalization (`addFieldToForm`)**: Normalized `startDay`/`endDay` to `00:00:00` in `Dates I will attend` so evening-start / afternoon-end events (e.g., Saturday 5:50 PM – Sunday 2:50 PM) never skip the final calendar day.
+  - **Time-Aware Dynamic `Meals Needed` (`addFieldToForm`)**: Generates per-day `Breakfast`/`Lunch`/`Dinner` checkboxes scoped to `startDate`/`endDate` hours (1–14 day span, appending `I do not need any meals`), with automatic fallback to `Field Dictionary` choices when dates are omitted or span > 14 days.
+  - **Youth `Age Group` Logistics & Dashboard Support (`setupLogisticsSheet`, `setupSummaryDashboard`)**: Mapped `Age Group` into the `Logistics` `Age Group` column and updated `Summary Dashboard` to count `J2`, `College`, and `Post-College and Above` when `Age Group` is used without `My current age group`.
+  - **Traditional Chinese Overrides (`translateText`)**: Added `zh-TW` translations for `Regional Youth Fellowship`, `Post-College and Above`, `Meals Needed`, day/meal strings, local venue transportation, and `Additional Comments`.
+- **Web App & Sidebar Regional Routing (`WebAppUI.html`, `Sidebar.html`)**:
+  - Added `'Regional Youth Fellowship'` to `regionalEvents` in `updateTitlePreview()` and `onTemplateChange()` across both `WebAppUI.html` and `Sidebar.html`.
+- **Live Spreadsheet Sync & GitHub Synchronization (`USGA Events Registration` & `davidliou-tech/USGA_Events`)**:
+  - Cleared stale trailing choice cells across 19 rows in the live `Field Dictionary` tab, backfilled the 7 missing standard fields (`Arrival/Departure Train/Bus` fields and `Lodging Arrangement 住宿安排`), appended the 3 new fields (101 total), and expanded `Templates` to `Field 45` (`AT`).
+  - Synchronized the full `v3.0.0`–`v3.0.4` production suite (`WebAppUI.html`, `Authorized Users` RBAC, Drive v3 Host Church Guide shortcut, `Daily Lodging Schedule`, `TransportationSync.gs` timezone & driver claim preservation, and `Youth_Visitation_Import_Spec.md`) alongside `v3.0.5` into the GitHub repository.
+
+---
+
+<a name="version-304"></a>
+## Version 3.0.4
+*December 2026*
+
+### Transportation Sync Timezone Fix, Driver Claim Preservation & Per-Event Pause Toggle
+- **Spreadsheet-Timezone Transportation Normalization (`normalizeDate`, `normalizeTime`, `clusterAndChunkTransportation`, `refreshDriverRoster`, `TransportationSync.gs`)**:
+  - Updated `normalizeDate()` and `normalizeTime()` to accept `masterSs.getSpreadsheetTimeZone()` instead of defaulting to `Session.getScriptTimeZone()`, and derived minutes-from-midnight directly from timezone-formatted `HHmm`. This eliminates the +3 hour shift and 21-hour midnight-wrap bug when the Hub script runs in Eastern Time for Pacific/other-timezone events.
+- **Multi-Layer Driver Claim Preservation & Master Fallback (`pushTransportationToPublic`, `TransportationSync.gs`)**:
+  - Added a 3-layer claim resolution strategy when syncing to the Public sheet: (1) exact new `Trip Sub-ID` match, (2) previous Master `Trip Sub-ID` lookup in the Public sheet (preserving claims across timezone corrections, time edits, or Window Run merges), and (3) Master `Driver Full Name` / `Driver Phone Number` / `Driver Vehicle / Notes` fallback so volunteer driver assignments are never silently wiped.
+- **Per-Event Sync Pause Setting (`getTransportationSettings`, `backgroundTransportationSync`, `TransportationSync.gs`)**:
+  - Added `TransportationSyncPaused` (`TRUE`/`FALSE`) setting support in the event `Settings` tab so `backgroundTransportationSync()` can skip a single spoke event without disabling the Hub trigger.
+
+---
+
+<a name="version-303"></a>
+## Version 3.0.3
+*December 2026*
+
+### Submit Trigger Lifecycle Fix, Auto-Restore Utility & Confirmation Email Scope Fix
+- **Prevent Premature `onFormSubmit` Trigger Deletion (`masterFormLifecycleCron`, `Code.gs`)**:
+  - Updated `masterFormLifecycleCron()` so `onFormSubmit` (`masterRespondToRegistration`) triggers are **not** auto-released 14 days after `config.end` (Registration Close) when `config.eventEnd` is configured. Triggers now remain active through the event and are safely released 1 day after `eventEnd` by `archiveMonitoredEventInternal_()`, with the `config.end + 14 days` fallback retained only for legacy events without `eventEnd`.
+- **Automatic Submit Trigger Restoration (`ensureFormSubmitTrigger_`, `updateMonitoredEvent`, `toggleEventAcceptingResponses`)**:
+  - Added `ensureFormSubmitTrigger_(sheetId)` helper to idempotently verify and install the `masterRespondToRegistration` `onFormSubmit` trigger for an event's response spreadsheet.
+  - Updated `updateMonitoredEvent()` and `toggleEventAcceptingResponses()` to clear `triggerReleased` and automatically restore the `onFormSubmit` trigger whenever an unconcluded event is updated, extended, or reopened.
+- **1-Click Recovery Menu Utility (`restoreActiveEventTriggersMenu`)**:
+  - Added **USGA Events > Advanced Maintenance > Restore Active Event Submit Triggers** to scan all unconcluded events in `FormsToMonitor`, restore any missing `onFormSubmit` triggers, and report the summary.
+- **Confirmation Email `ReferenceError` Fix (`masterRespondToRegistration`, `Code.gs`)**:
+  - Hoisted `let form = null;` above `if (!editResponseUrl)` in `masterRespondToRegistration()` so `if (form)` no longer throws `ReferenceError: form is not defined` when `editResponseUrl` is resolved from the trigger event object.
+
+---
+
+<a name="version-302"></a>
+## Version 3.0.2
+*December 2026*
+
+### Daily Lodging Schedule Event Anchoring, Date Header Format & Typo Highlighting
+- Anchored `Daily Lodging Schedule` to event start/end dates, standardized date header formatting, and added conditional highlighting for out-of-range/typo dates.
+
+---
+
+<a name="version-301"></a>
+## Version 3.0.1
+*December 2026*
+
+### Per-Day Lodging & Transit Dashboard Analytics, Lodging Travel Dates & Daily Lodging Schedule
+- **Expanded `Summary Dashboard` (`setupSummaryDashboard`)**:
+  - **Sleeping Bag / Pillow Needs**: Added *Bringing Own* and *Borrowing from Host Church* counts under **Lodging Needs & Room Capacity**, prioritizing active `Lodging` rows with automatic fallback to `Form Responses 1` (preventing bilingual double-counting).
+  - **Pre-Event & Post-Event Lodging by Date & Gender (Columns F+)**: Dynamic formula panels splitting pre-event arrivals and post-event departures by date and gender (`Males`, `Females`, `Arriving`/`Departing`), plus cumulative nightly bed demand (`Cumul. Beds` / `Beds That Night`) and a `Date Not Specified` fallback row.
+  - **Daily Arrival & Departure Volume**: Dynamic per-day arrival and departure headcounts paired with `Need Pickup` and `Need Drop-Off` counts (flight/train/bus).
+- **`Arrival Date` & `Departure Date` on `Lodging`**:
+  - Added `Arrival Date` and `Departure Date` columns to `setupLodgingSheet`, `onFormSubmit` (including `Change Log` diff tracking), `upgradeExistingSheet`, and `syncLodgingAndRoomsForSheet`.
+- **New `Daily Lodging Schedule` Tab (`setupDailyLodgingScheduleSheet`)**:
+  - Formula-driven nightly roster matrix listing active lodging participants (sorted by `Arrival Date`, then `Name`) with dynamic date columns (`Arrival Date ≤ Night < Departure Date` marked `✓`) and nightly **Total Beds Needed**, **Males**, and **Females** counts at the top.
+  - **Legacy Sheet Compatibility**: Automatically reads from `Lodging` when `Arrival Date`/`Departure Date` columns are present, and gracefully falls back to `Form Responses 1` for previously deployed event spreadsheets that do not yet have a `Lodging` tab.
+
+---
+
+<a name="version-300"></a>
+## Version 3.0.0
+*December 2026*
+
+### Hub-and-Spoke Self-Service Web App Portal, Role-Based Access Control & Drive v3 Guide Shortcut
+Adapted the standalone TJC Web App Provisioner pattern (`ProvisionerUI.html` / `Provisioner.js`) directly inside the existing Hub Apps Script project—delivering a bookmarkable self-service portal for event coordinators while preserving 100% of the Hub-and-Spoke runtime and keeping all Google Sheet menus/sidebars intact for Admins.
+
+#### Architectural Comparison: Why Hub-Hosted Hybrid Beats a Separate Provisioner
+| Dimension | Legacy Sheet Sidebar (v2.x) | Expense Reimbursement Provisioner (Reference) | USGA Event Portal (v3.0.0) |
+| :--- | :--- | :--- | :--- |
+| **Entry Point** | Open Master Sheet → 350px Sidebar | Standalone Web App URL | Bookmarkable Web App URL (`doGet(e)`), plus Sheet Sidebars for Admins |
+| **Code Update Model** | **Hub-and-Spoke** (no script in spokes) | **Cloned Copies** (copies bound script per church) | **Hub-and-Spoke preserved 100%** (1 Hub script, 1 `clasp push`, zero spoke drift) |
+| **Execution Hop** | Coordinator → `UrlFetchApp` POST → `doPost` | `USER_ACCESSING` / `ANYONE` | **`USER_DEPLOYING` / `DOMAIN`** directly in `doGet(e)` (no `UrlFetchApp` self-POST) |
+| **Coordinator Access** | Must open Master Sheet; first-run OAuth prompt | Must supply own My Drive + Shared Drive folders | **Zero access needed to Master Sheet**; zero OAuth prompts |
+| **Guide Distribution** | Manual link | Copies & personalizes Docs per folder | **Drive v3 Shortcut** to a single live guide (`HOST_CHURCH_GUIDE_FILE_ID`) |
+
+#### Key Changes
+- **Full-Page 2-Tab Portal (`WebAppUI.html`, `doGet(e)`)**:
+  - Styled in TJC Navy (`#23356f`) / Teal (`#007da4`) with `Playfair Display` + `Source Sans Pro`.
+  - **Tab 1 — Create New Event**: Full parity with `Sidebar.html` in a 2-column responsive layout (templates, regional smart titles, minors compliance, dynamic timezone/airport matching, 21-language translations, live field search, category batch toggles, and direct post-creation links).
+  - **Tab 2 — Manage Active Events**: Full parity with `ManageEventsSidebar.html` (live status/capacity banner, direct links, registration windows, capacity/contact updates, Lodging & Room Inventory sync, Host Church Room import, Summary Dashboard rebuild, Transportation & Drivers sync, and safe Event Archival).
+  - `doGet(e)` continues to return JSON health status when called with `?health=1` or `?format=json`.
+- **Role-Based Access Control (`Authorized Users` Tab)**:
+  - Added `setupAuthorizedUsersSheet()`, `getAuthorizedUsersMap_()`, `getCallerAccessContext_()`, `assertCallerAuthorized_()`, `canCallerAccessEvent_()`, and `assertCallerCanAccessEvent_()`.
+  - **Menu**: **USGA Events > Advanced Maintenance > Setup / Open Authorized Users Tab**.
+  - **Admin** role sees and manages all active events; **Coordinator** role only sees and manages events where their email matches `coordinatorEmail` or `contactEmail` (`Send-As Mailbox`), enforced server-side across `getMonitoredEvents()`, `getEventDetails()`, `updateMonitoredEvent()`, `toggleEventAcceptingResponses()`, `archiveMonitoredEvent()`, lodging/dashboard endpoints, and `TransportationSync.gs` endpoints.
+  - Unauthorized `@tjc.org` visitors receive a clean **Access Restricted** screen with contact instructions and a Chrome profile tip.
+- **Headless Master Spreadsheet & Retry Hardening (`Code.gs`, `appsscript.json`)**:
+  - Added `getMasterSpreadsheet_()` fallback across `generateForm()`, `getConfigData()`, `getMonitoredEvents()`, `Airport Mapping` lookups, and `appendAuditLog()` so Web App calls never fail with `SpreadsheetApp.getActiveSpreadsheet() === null`.
+  - Enabled Advanced Drive Service v3 (`Drive` in `appsscript.json`) and added `withRetry_()` exponential backoff + `createDriveShortcut_()`.
+  - Added **USGA Events > Advanced Maintenance > Configure Host Church Guide Shortcut** (`HOST_CHURCH_GUIDE_FILE_ID`, `HOST_CHURCH_GUIDE_NAME`) to automatically place a live Drive shortcut in every new event subfolder without duplicating documents.
+- **Event Dashboard & Archive Backfill**:
+  - Added **Refresh Event Dashboard**, **Install Dashboard Auto-Refresh (Every 6 Hours)**, and **Rebuild Dashboard (Clear Archive Cache)** menu actions, plus automatic `Archive Status` backfill in `syncActiveEventsFromSystemLog()`.
+
+#### Transition Steps
+- **Admin (`us.events@tjc.org`)**:
+  1. Run `clasp push` to deploy `Code.gs`, `TransportationSync.gs`, `WebAppUI.html`, `Sidebar.html`, and `appsscript.json` (approve the one-time Drive v3 scope prompt).
+  2. Open the Master Sheet → **USGA Events > Advanced Maintenance > Setup / Open Authorized Users Tab** and add `Admin` / `Coordinator` `@tjc.org` emails.
+  3. Optionally run **Configure Host Church Guide Shortcut** and paste the URL/ID of the Host Church & Coordinator Guide (shared as *Anyone with the link can view*).
+  4. In Apps Script → **Deploy > Manage deployments > Edit**, publish a new version of the existing Web App (`Execute as: Me`, `Who has access: Anyone within True Jesus Church`).
+  5. Smoke-test with an Admin account, a Coordinator account, and a non-listed `@tjc.org` account, then optionally remove non-admin coordinators from the Master Sheet sharing list.
+- **Event Coordinators**:
+  1. Bookmark the single Web App `/exec` URL and open it while signed into their `@tjc.org` Chrome profile.
+  2. Existing active events appear automatically in **Manage Active Events** with zero migration required.
+
+---
+
+<a name="version-2108"></a>
+## Version 2.10.8
+*November 2026*
+
+### Standardize Medical Consent Waiver Entity Language
+- **Unified Legal Entity Wording (`Code.gs`, `Translations!B175:C175`)**:
+  - Updated `Medical Consent and Liability Release Consent` in `addFieldToForm` (`Code.gs`) so Paragraph 3 uses the standardized USGA entity wording matching Global Data Privacy Consent and General Media Release:
+    - **English**: `"General Assembly of the True Jesus Church in the USA, related True Jesus Church local churches and houses of prayer, and their authorized officers, employees, volunteers, and agents (collectively, “TJC”)"`
+    - **Traditional Chinese**: `"真耶穌教會美國總會、其相關之真耶穌教會地方教會及祈禱所，及其各該授權之負責人、員工、志工與代理人（以下統稱「真耶穌教會」）"`
+  - Eliminated per-event host-church substitution in the liability waiver and removed the `formatHostChurchForWaiver_` and `formatHostChurchForWaiverZh_` helpers.
+- **Bulk Active Form Standardization Utility (`standardizeMedicalConsentTextMenu`, `standardizeMedicalConsentTextInForm_`, `standardizeMedicalConsentTextInText_`)**:
+  - Upgraded the maintenance menu item to **USGA Events > Advanced Maintenance > Standardize Medical Consent Waiver Text** to idempotently update existing Google Forms (whether containing legacy brackets, blank placeholders, or named host churches) to the standardized English and Traditional Chinese language.
+  - Leaving the prompt blank now runs `syncActiveEventsFromSystemLog()` before scanning `FormsToMonitor`, updating all active non-archived forms in a single run.
+- **Master Sheet & Documentation Alignment**:
+  - Synchronized `Translations!B175:C175` in `USGA Events Registration` (`1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0`) and updated `README.md`, `EventRegistrationFieldsSchema.md`, `Youth_Visitation_Import_Spec.md`, and `technical_deployment_walkthrough.md`.
+
+---
+
+<a name="version-2107"></a>
+## Version 2.10.7
+*November 2026*
+
+### Medical Consent Host Church Formatting Fix & Existing Form Repair Utility
+- **Problem**: `addFieldToForm` (`Code.gs`) previously wrapped the host church field inside `the True Jesus Church in [${hostName}]` and `【${hostNameZh}】`, producing duplicated and bracketed text (such as `the True Jesus Church in [True Jesus Church in Phoenix]`) when coordinators entered the full church name. Additionally, `Translations!B175` in the Master Spreadsheet had the redundant `the True Jesus Church in [` prefix and a missing closing parenthesis before `]`.
+- **Canonical Host Church Formatting (`formatHostChurchForWaiver_`, `formatHostChurchForWaiverZh_`)**:
+  - Updated `Medical Consent and Liability Release Consent` in `Code.gs` to emit `"the True Jesus Church in <Location>"` cleanly right after `"General Assembly of the True Jesus Church in the USA, "` without literal square brackets when a host church is specified, while preserving `[______________________ (name(s) of hosting church(es) of the event)]` as the blank fallback.
+  - Handles normalized inputs (`True Jesus Church in Phoenix`, `The True Jesus Church in Phoenix`, `[True Jesus Church in Phoenix]`, `True Jesus Church Elizabeth`, `True Jesus Church - Phoenix`, `TJC Phoenix`, `Phoenix`, `Phoenix Church`, `Boston House of Prayer`, etc.).
+  - Added Traditional Chinese formatting (`formatHostChurchForWaiverZh_`) using the official USGA church translations dictionary (`USGA_CHURCH_ZH_MAP`) with `LanguageApp.translate` fallback for unlisted locations and `【________________（舉辦教會名稱）】` when blank.
+- **Existing Form Repair Utility (`fixMedicalConsentHostTextMenu`, `fixMedicalConsentHostTextInForm_`, `fixMedicalConsentHostTextInText_`)**:
+  - Added **USGA Events > Advanced Maintenance > Fix Medical Consent Host Church Text** to idempotently inspect and repair already-generated Google Forms (either a single pasted `/edit` URL or Form ID, or all active forms in `FormsToMonitor`).
+- **UI & Master Sheet Alignment**:
+  - Updated the `Host Church / Location` input placeholder in `Sidebar.html` to `e.g. True Jesus Church in Elizabeth`.
+  - Updated `Translations!B175` in `USGA Events Registration` to remove the redundant `the True Jesus Church in ` prefix and restore the closing `)` in `[______________________ (name(s) of hosting church(es) of the event)]`.
+
+---
+
+<a name="version-2106"></a>
+## Version 2.10.6
+*November 2026*
+
+### Event End Date Recovered from Form Descriptions & Backfilled
+- **Problem**: Events generated before v2.10.5 had no `Event End Date` in the `System Log`, so **Sync Events** left the end date blank (and archive fell back to Start + 3 days) even though the end date is in every form's description.
+- **Fix (`parseEventEndFromDescription_`)**: during `syncActiveEventsFromSystemLog`, when the System Log has no Event End Date, the end is parsed from the form description's `Event Dates: <start> - <end>` line (handles the Unicode bold heading, weekday names, optional time, and date-only values), stored in `FormsToMonitor.eventEnd`, and written back to the System Log so it is derived only once.
+- **Backfill**: the 7 active events' `Event End Date` values were filled in from their forms.
+
+---
+
+<a name="version-2105"></a>
+## Version 2.10.5
+*November 2026*
+
+### Event End Date & Archive One Day After the Event Concludes
+- **New `Event End Date` column in `System Log`** (after `Event Start Date`): written when a form is generated (from the generator's Event End Date & Time) and kept in sync when edited in Manage Active Events. Missing columns are added automatically for new events; `eventEnd` is also stored in `FormsToMonitor`.
+- **New Manage Active Events field**: *Event End Date* (editable; saved to `FormsToMonitor` and the System Log).
+- **New archive rule (`getEventArchiveThreshold_`, `isEventConcluded_`)**: an event is auto-archived at the end of the calendar day it concludes (event time zone) **plus 1 day** (`EVENT_ARCHIVE_GRACE_DAYS = 1`). Example: an event ending 1/3/2027 5:00 PM is archived at 12:00 AM on 1/5/2027. If `Event End Date` is blank, the end is assumed to be Event Start + 3 days (`EVENT_END_FALLBACK_DAYS_AFTER_START`); with neither date the event is never auto-archived.
+- **Auto-archive no longer re-closes the form**: forms are already closed by the registration-close and event-start rules in `masterFormLifecycleCron`. `archiveMonitoredEventInternal_(formId, { skipClose: true })` is used by the cron; the manual **Archive Event** button still closes the form.
+- Replaces the v2.10.4 "Event Start Date + 3 days" rule.
+
+---
+
+<a name="version-2104"></a>
+## Version 2.10.4
+*November 2026*
+
+### Active Events Dropdown Lists All Unconcluded Events & Archive Only After Event Concludes
+- **Dropdown fix (`getMonitoredEvents`)**: Events whose registration had closed (form not accepting responses) were hidden from **Manage Active Events**, while the sync message counted them (e.g., "Total active monitored events: 7" with only 4 in the dropdown). The dropdown now lists every event that has not concluded, regardless of registration open/closed state.
+- **New concluded rule (`isEventConcluded_`, `EVENT_CONCLUDED_GRACE_DAYS = 3`)**: An event is concluded only when `now > Event Start Date + 3 days`. Events without an Event Start Date are never treated as concluded.
+- **Auto-archive in `masterFormLifecycleCron`**: Concluded events are archived automatically (stamped "Archived" in `System Log`, added to `ArchivedFormIds`, submit trigger released, removed from `FormsToMonitor`). Registration closing alone never archives an event.
+- **Refactor**: `archiveMonitoredEvent` now wraps lock-free `archiveMonitoredEventInternal_` so the cron (which already holds the script lock) can reuse it. The archive routine also falls back to the master spreadsheet ID when no active spreadsheet is available (time-driven trigger).
+
+---
+
+<a name="version-2103"></a>
+## Version 2.10.3
+*November 2026*
+
+### Legal Release Language Synchronization, Birth Year Deprecation & Age Standardization
+- **Legal Release Language Alignment (`Translations` Sheet & Google Doc)**:
+  - **Medical Consent and Liability Release**: Synchronized both English and Traditional Chinese text with the authoritative legal document. Restored full legal entity names for the General Assembly of the True Jesus Church in the USA, local hosting churches, and authorized personnel. Fully restored the unabridged indemnification, defense, legal fees, and negligence clauses in the Traditional Chinese text that were previously truncated.
+  - **General Media Release**: Updated English grant clause from shorthand `"TJC"` to full corporate entity designations. Synchronized the Traditional Chinese opt-out text to official formal legal wording matching `Code.gs`.
+- **Birth Year Deprecation & Age Field Standardization**:
+  - **Deprecated & Removed `Birth year`**: Fully eliminated `Birth year` from all 17 event templates in the Master Spreadsheet (`Templates` tab), the `Field Dictionary` tab, and the Apps Script template initialization (`setupTemplates` and `setupFieldDictionary`).
+  - **Standardized `Age` for Minors**: Added validated `Age` field across all youth and minor-accessible event templates (`SSC`, `NYTS`, `MVP Workshop`, `SMC`, `MMP`, `YASC`, `CYSC`).
+  - **Option A Applied to 18+ Events**: Removed `Birth year` from adult-only events (`OATS`, `NATS`, `PMVP`) without requiring age collection.
+  - **Form Generation Safeguard**: Added automatic filtering in `createRegistrationForm()` (`Code.gs`) to sanitize and drop `Birth year` from submitted payloads to prevent legacy template leaks.
+
+---
+
 <a name="version-2102"></a>
 ## Version 2.10.2
 *November 2026*
 
-### Security Hardening, Critical Auto-Responder & Performance Remediation
-
-- **Critical Auto-Responder Email Delivery Restored (`masterRespondToRegistration`)**:
-  - **Fatal Scoping ReferenceError Resolved**: Hoisted `let form = null;` to function scope before line 4334. Previously, `let form` was declared inside a block conditional (`if (!editResponseUrl)`), which caused referencing `form` at line 4386 to throw a fatal `ReferenceError: form is not defined`. This error was silently caught by the outer catch block, blocking confirmation, waitlist, and rejection emails for 100% of registrants.
-  - **Font Line Method Signature Exception**: Replaced `.setFontLine(isWait ? "none" : (isCancelled ? "none" : null))` with `.setFontLine("none")` across `pickupSheet`, `dropoffSheet`, and `lodgingSheet`. Passing `null` to `Range.setFontLine()` triggered a method signature exception in the Apps Script runtime during status updates.
-
-- **Security & Authorization Hardening**:
-  - **Admin Privilege Escalation Defeated (`isAuthorizedAdmin`)**: Removed the insecure `return true` fallback when `Session.getActiveUser().getEmail()` returns an empty string (common in anonymous triggers or web app contexts). Unauthenticated sessions now strictly evaluate to `false`.
-  - **Protected RPC Mutators (`verifyEventCoordinatorOrAdmin`)**: Implemented coordinator verification so non-admins can only modify events where their authenticated email matches `cfg.contactEmail`. Enforced checks on `updateMonitoredEvent()`, `toggleEventAcceptingResponses()`, and `archiveMonitoredEvent()`.
-  - **XSS & DOM Injection Mitigation in Sidebar (`Sidebar.html`)**: Declared `escapeHtml()` and `sanitizeUrl()` in the global `<script>` scope. Escaped `err.message` in initialization failure handlers and sanitized all output URLs (`publishedUrl`, `editUrl`, `sheetUrl`, `publicTransportUrl`, `folderUrl`) before DOM insertion.
-  - **Formula Injection Defense (`syncCheckInAndChangeLogForSheet`)**: Wrapped attendee input values (`lastName`, `firstName`, `localChurch`, `arrivalSummary`, `saved.notes`, `emailRecipient`) in `formatSheetTextValue()` to neutralize spreadsheet formula injection (`=`, `+`, `-`, `@`).
-
-- **Roster & Capacity Integrity**:
-  - **Waitlist Exclusion from Public Driver Signup (`TransportationSync.gs`)**: Updated `clusterAndChunkTransportation()` to filter out both `CANCELLED` and `WAITLISTED` registrants (`statusUpper === "CANCELLED" || statusUpper === "WAITLISTED"`), preventing waitlisted attendees from being exposed or claiming driver vehicle slots.
-  - **Room Capacity & Roster Accuracy (`setupRoomInventorySheet`)**: Added `<>WAITLISTED` exclusion criteria to the `COUNTIFS` capacity calculation (Column G) and `FILTER` live roster formulas (Column I) so waitlisted participants do not consume host church room capacities or appear on confirmed occupant rosters.
-  - **Resilient Bed Spot Lookup (`getCheckInRoomLookupFormula`)**: Fixed `"Bed Spot"` column lookup failure on printable Check-In sheets by matching `"Bed / Spot"` with resilient wildcard fallback (`IFERROR(MATCH("Bed / Spot", Lodging!$1:$1, 0), IFERROR(MATCH("Bed*Spot*", Lodging!$1:$1, 0), MATCH("Bed*", Lodging!$1:$1, 0)))`).
-  - **Lodging Sync Filter & Status Preservation (`syncLodgingAndRoomsForSheet`)**:
-    - Filtered out records where `Medical Consent = "No"` or `Email Status` is `Rejected`.
-    - Automatically mapped waitlisted registrants to `WAITLISTED` status and preserved existing `CANCELLED` statuses in `Lodging` when re-syncing.
-
-- **Performance & Trigger Management Optimization**:
-  - **Change Log Batch Processing (`logRegistrationChanges`)**: Refactored row insertion from iterative $2N$ Sheets API roundtrips (`appendRow()` + `setDataValidation()`) to a single batch 2D array `.setValues()` call and range checkbox validation.
-  - **Lifecycle Cron Config Normalization (`masterFormLifecycleCron`)**: Wrapped monitored event config retrievals in `normalizeMonitoredConfig()` to maintain property consistency, and detected exact close timestamps (`:`) in `syncActiveEventsFromSystemLog()` to prevent artificial 24-hour delays on closed forms.
-  - **Resilient Response Sheet Resolution**: Replaced hardcoded `'Form Responses 1'` sheet references in `setupAirportSummarySheet()` and `rebuildSummaryDashboardByFormId()` with dynamic `findResponsesSheet()` to support multilingual response tab names.
-  - **Trigger Cleanup Safety (`deleteAllTriggers`)**: Re-creates the essential hourly `masterFormLifecycleCron` trigger immediately after resetting project triggers.
-  - **Personal Email Scrubbing (`testEmailVersions`)**: Defaulted test email dispatch to `Session.getActiveUser().getEmail() || "us.events@tjc.org"`, eliminating hardcoded personal email addresses.
+### Host Church Time Zone Synchronization, System Log Lifecycle Dates & Multi-Event Auto-Discovery
+- **Host Church Time Zone Synchronization**:
+  - **Dynamic Time Zone Mapping (`CHURCH_TIMEZONE_MAP`)**: Maps all USGA host churches and regions to their authoritative IANA time zones (Eastern `America/New_York`, Central `America/Chicago`, Mountain `America/Denver` / `America/Phoenix`, Pacific `America/Los_Angeles`, and Hawaii `Pacific/Honolulu`).
+  - **Form Generator Integration (`Sidebar.html`)**: Automatically synchronizes the date picker labels (`.tz-label`) in real-time as the coordinator types or selects a host church, displaying `(${tz} - Host Church Time)` instead of relying solely on the coordinator's local computer time.
+  - **Manage Active Events Synchronization (`ManageEventsSidebar.html`)**: When an event is selected from the dropdown, the time zone labels dynamically reflect that specific event's host church time zone, preventing cross-region scheduling confusion.
+  - **Backend Time Zone Normalization (`Code.gs`)**: Automatically persists the resolved host church time zone across `generateForm()`, `updateMonitoredEvent()`, and `syncActiveEventsFromSystemLog()`, ensuring hourly cron auto-open and auto-close triggers evaluate against local church time.
+- **System Log Registration & Event Lifecycle Columns**:
+  - Added Columns L, M, and N to `System Log`: **`Registration Open`**, **`Registration Close`**, and **`Event Start Date`**.
+  - **Backfill**: Backfilled exact registration windows and event dates for all existing historical and active convocations (Rows 2–8).
+  - **Form Generator Integration (`appendAuditLog`)**: Automatically writes formatted registration open, close, and event start dates when new forms are generated.
+  - **Two-Way Synchronization (`updateMonitoredEvent`)**: When dates are modified in the "Manage Active Events" sidebar, updates are immediately synchronized back into the corresponding cells in `System Log`.
+  - **Date Restoration (`syncActiveEventsFromSystemLog`)**: Reads registration open/close and event start dates from `System Log` into `FormsToMonitor`, restoring automated lifecycle monitoring without reliance on hidden script cache.
+  - **Sidebar Event Start Date Control**: Added an "Event Start Date" input field to `ManageEventsSidebar.html` so coordinators can manage the event start threshold directly.
+- **Master Sheet Archival Updates**:
+  - **NCC Registration Archived**: Marked `51st National Church Conference (NCC) Registration` (Row 3) as `Archived` in Column K (`Archive Status`) in the master spreadsheet `System Log`.
+  - **Event Title Sanitization**: Cleaned Row 4's `Event Title` in `System Log` to `"West Region Winter 2026 College Youth Spiritual Convocation (CYSC) Registration"` (replacing the coordinator email address that had been stored in Column E).
+- **Manage Active Events Dropdown & Multi-Event Auto-Discovery**:
+  - **Active Events Auto-Sync Condition**: Resolved an issue in `getMonitoredEvents()` where auto-sync was gated by `formsToMonitor.length === 0`, preventing active events from appearing if a single event had already been cached. Auto-sync now automatically triggers whenever the active (non-archived) count in `System Log` exceeds monitored entries.
+  - **Multi-Tier Google Form Resolution (`syncActiveEventsFromSystemLog`)**:
+    - Enhanced form resolution across Google Workspace Shared Drives (Team Drives).
+    - Resolves public `/forms/d/e/...` links via response spreadsheets (`respSs.getFormUrl()`), Drive Folder smart chips (`DriveApp.getFolderById(folderId).getFilesByType(MimeType.GOOGLE_FORMS)`), response sheet parent folders (`DriveApp.getFileById(sheetId).getParents()`), and global Drive search (`DriveApp.searchFiles(...)`).
+    - Smart chip extraction now queries both Column H (Response Sheet URL) and Column I (Drive Folder URL).
+  - **Archived Event Auto-Purge**:
+    - Inactive and archived events (`Archive Status === 'Archived'`) are automatically purged from `FormsToMonitor` and registered into `ArchivedFormIds` so they no longer appear in the sidebar dropdown.
+  - **Live Title & Acceptance Reconciliation**:
+    - Queries `FormApp.openById(formId).getTitle()` to ensure display titles in the sidebar dropdown reflect canonical event names rather than email addresses or generic identifiers.
 
 ---
 
@@ -67,21 +298,43 @@ This document provides a complete, unified historical record of all versions, fe
 ## Version 2.10.1
 *November 2026*
 
-### Event-Start Form Auto-Closure & Active Events Inactive Form Filter
-- **Automated Registration Closure When Event Begins (`eventStart`)**:
-  - Enhanced `generateForm()` to capture and store the event's actual start date timestamp (`eventStart`) in `FormsToMonitor` properties.
-  - Upgraded the hourly lifecycle cron (`masterFormLifecycleCron`):
-    - Automatically closes the registration form (`form.setAcceptingResponses(false)`) as soon as the event start date/time arrives (`now >= config.eventStart`).
-    - Immediately applies the custom post-event closure notice to the form.
-  - Added event-start closure verification during initial form generation: forms generated after the event has already started are immediately closed upon provisioning.
-- **Active Events Dropdown Inactive/Closed Form Filtering (`getMonitoredEvents`)**:
-  - `getMonitoredEvents()` now verifies live acceptance status (`form.isAcceptingResponses()`).
-  - Closed forms are automatically excluded from the active events dropdown in the **Manage Active Events** sidebar, unless scheduled with a future start date.
-- **System Log Auto-Sync Hardening (`syncActiveEventsFromSystemLog`)**:
-  - Automatically flags newly synced closed forms with `isAutoClosed: true` and respects `Archive Status: Archived` in `System Log`.
-  - Added support for tracking `eventStart` across manual updates in `updateMonitoredEvent()`.
-- **System Log Schema Alignment**:
-  - Ensured `System Log` includes `Archive Status` (Column K) with standardized header formatting to clearly delineate archived/inactive events from active event monitoring.
+### Comprehensive Security, Integrity, Quota Resilience & Lifecycle Hardening
+- **Security & Authorization**:
+  - **Delegated Execution Hardening & Identity Verification (`Code.gs`)**:
+    - Added `doGet(e)` health-check endpoint returning API service status and current timestamp.
+    - Upgraded `doPost(e)` to enforce mandatory secret token verification (`WEB_APP_SECRET_TOKEN`); calls with unconfigured or mismatched tokens are rejected.
+    - Validates coordinator identity and authorized domain matching, records server-side stack traces, and sanitizes client error responses to eliminate sensitive infrastructure disclosure.
+  - **Stored XSS Sanitization (`Sidebar.html` & `ManageEventsSidebar.html`)**:
+    - Implemented `escapeHtml(str)` helper across HTML sidebars to sanitize category names, field names, field types, and error messages before dynamic insertion into `innerHTML`.
+  - **Configurable Master Spreadsheet & Logo Properties (`Code.gs`)**:
+    - Replaced hardcoded spreadsheet ID fallback with dynamic `ScriptProperties` lookups for `MASTER_SPREADSHEET_ID` and `ORGANIZATION_LOGO_ID` (with corrected master sheet ID fallback `1ZfdmYXN82Mtj3fginstI6aItvvBQNsNoj08s6hCNKF0`).
+- **Data Integrity & Bug Fixes**:
+  - **Waitlist & Capacity Limit Evaluation Fix (`Code.gs`)**:
+    - Corrected the `statusColIdx` typo to `statusColIndex` in `masterRespondToRegistration(e)` so prior registration statuses evaluate accurately without throwing silent `ReferenceError` exceptions.
+  - **Non-Blocking Lock Acquisition (`Code.gs`)**:
+    - Replaced unhandled `lock.waitLock(30000)` with `lock.tryLock(30000)`. If lock acquisition times out under burst submission spikes, execution aborts safely to prevent concurrent write collisions.
+  - **Resilient Lifecycle Monitoring (`masterFormLifecycleCron`)**:
+    - Updated error handling so `masterFormLifecycleCron()` only removes forms from monitoring if Google explicitly confirms permanent deletion (`not found` or `invalid item id`), retaining active monitoring across transient HTTP 429/500/503 network hiccups.
+  - **Background Transportation Sync Compatibility (`TransportationSync.gs`)**:
+    - Updated `backgroundTransportationSync()` to resolve spreadsheets using compact `cfg.sheetId` or fallback to `cfg.sheetUrl`.
+  - **Drop-Off Highlight Case Sensitivity (`Code.gs`)**:
+    - Hardened status evaluation to use case-insensitive matching (`String(flightStatus).toUpperCase().startsWith("UPDATED")`).
+- **Performance & Quota Optimizations**:
+  - **Batch Sheet Operations (N+1 Elimination in `TransportationSync.gs`)**:
+    - `pullDriversFromPublic()` stages driver claims in memory and writes back via a single `.setValues()` call.
+    - `pushTransportationToPublic()` replaces iterative `.setBackground()` with a single `.setBackgrounds(bgMatrix)` call, and batches Master sheet Trip Sub-ID, Slot, and SMS text updates into one `.setValues()` call.
+  - **Reverse Form Response Traversal Optimization (`Code.gs`)**:
+    - Prefers fast-path `e.response.getEditResponseUrl()` if available on submit.
+    - Pre-indexes form item titles with `form.getItems()` once to eliminate repetitive nested RPCs, limiting reverse lookup to the 15 most recent submissions.
+  - **Email Quota Pre-Flight Check (`Code.gs`)**:
+    - Checks `MailApp.getRemainingDailyQuota()`. If exhausted, logs a clear warning and sets the status to `"Quota Exceeded - Pending Dispatch"` instead of throwing unhandled delivery errors.
+  - **Static Config Caching (`Code.gs`)**:
+    - Wrapped `getConfigData()` with `CacheService.getScriptCache()` (1-hour TTL) for near-instant form generator sidebar loading.
+- **Event-Start Form Auto-Closure & Inactive Filter**:
+  - Enhanced `generateForm()` to capture and store the event start date timestamp (`eventStart`) in `FormsToMonitor`.
+  - Hourly lifecycle cron (`masterFormLifecycleCron`) automatically closes registration (`form.setAcceptingResponses(false)`) as soon as the event begins (`now >= config.eventStart`).
+  - `getMonitoredEvents()` verifies live form acceptance (`form.isAcceptingResponses()`), excluding closed forms from the **Manage Active Events** sidebar unless scheduled with a future start date.
+  - `System Log` includes `Archive Status` (Column K) with standard header formatting to differentiate archived events from active monitoring.
 
 ---
 

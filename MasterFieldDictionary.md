@@ -15,9 +15,10 @@ This document represents the definitive **Master Field Dictionary** of the USGA 
 | **Email** | Short Answer Text | Yes | Primary confirmation and edit recipient. |
 | **Phone** | Short Answer Text | Yes | Primary mobile contact. |
 | **Gender** | Radio | Yes | `Male`, `Female` |
-| **Birth year** | Short Answer Text | Yes | 4-digit birth year (e.g. 2004). |
-| **Age** | Short Answer Text | Yes | Validated as whole integer 1–99. |
+| **Birth year** | Short Answer Text | No | *(Deprecated)* Legacy 4-digit birth year; retired across all templates in favor of `Age` for minors. |
+| **Age** | Short Answer Text | Yes | Validated as whole integer 1–99. Standard age field across all minor event templates. |
 | **My current age group** | Radio | Yes | `12-14`, `15-18`, `19-25`, `26-35`, `36-50`, `51+` |
+| **Age Group** | Radio | Yes | `J2`, `College`, `Post-College and Above`, `Other` |
 | **Local Church** | Short Answer Text | Yes | Home church or house of prayer. |
 | **Primary Language** | Radio | Yes | 23 supported languages + `Other`. |
 | **Secondary Language** | Dropdown | No | `None` + 23 supported languages + `Other`. |
@@ -42,7 +43,8 @@ This document represents the definitive **Master Field Dictionary** of the USGA 
 | **Dress Code Agreement** | Radio | Yes | `Yes, I agree` (with preamble). |
 | **I will attend...** | Dropdown | Yes | `In Person`, `Online`, `Attendance tentatively unsure` |
 | **Attendance commitment** | Radio | Yes | `Full time`, `Part time` |
-| **Dates I will attend** | Checkboxes | Yes | `Sunday`, `Monday`, `Tuesday`, `Wednesday`, `Thursday`, `Friday`, `Saturday` |
+| **Dates I will attend** | Checkboxes | Yes | `Sunday`, `Monday`, `Tuesday`, `Wednesday`, `Thursday`, `Friday`, `Saturday` (dynamically scoped to event dates when provided). |
+| **Meals Needed** | Checkboxes | Yes | `Friday Dinner`, `Saturday Breakfast`, `Saturday Lunch`, `Saturday Dinner`, `Sunday Breakfast`, `Sunday Lunch`, `I do not need any meals` (dynamically scoped to event dates/times when provided). |
 | **Are you in: College/Working** | Checkboxes | Yes | `College`, `Working`, `Other` |
 | **What year are you in college?** | Dropdown | Yes | `Freshman`, `Sophomore`, `Junior`, `Senior`, `Graduate Student`, `Other` |
 | **What is your current work status?** | Checkboxes | Yes | `Full-time`, `Part-time`, `Self-employed`, `Unemployed`, `Student` |
@@ -68,6 +70,9 @@ This document represents the definitive **Master Field Dictionary** of the USGA 
 | **I'm a (Delegate/Observer)** | Dropdown | Yes | `Delegate`, `Observer` |
 | **Completed ___ years of NATS** | Dropdown | Yes | `0`, `1`, `2`, `3`, `4+` |
 | **Class A/B preference** | Radio | Yes | `Class A`, `Class B` |
+| **Which class(es) do you currently teach?** | Checkboxes | Yes | `Kindergarten`, `Elementary 1`, `Elementary 2`, `Junior 1`, `Junior 2`, `Senior` (Standard for RETW) |
+| **Do you need childcare?** | Radio | Yes | `Yes`, `No` (Branches to Childcare Information section if Yes) |
+| **Please list the ages of your child(ren)** | Short Answer Text | No | Ages of children requiring childcare. |
 
 ---
 
@@ -113,6 +118,12 @@ This document represents the definitive **Master Field Dictionary** of the USGA 
 |---|---|:---:|---|
 | **My train/bus information** | Paragraph | No | Additional travel route or ticket details. |
 | **I will arrange my own ride (additional notes)** | Paragraph | No | Coordinator logistics notes for self-arranged rides. |
+| **Will you need a ride to the event?** | Radio | Yes | `Yes`, `I will arrange my own transportation` |
+| **Will you need a ride back from the event?** | Radio | Yes | `Yes`, `I will arrange my own transportation` |
+| **When is the EARLIEST you can depart for the event?** | Radio | No | `11am`–`4pm` (30-min increments) + `Other` |
+| **Are you able and willing to help as a driver?** | Radio | No | `Yes, and I am at least 25 years old.`, `Yes, but I am under 25 years old.`, `No, I am not able to.` |
+| **Return Trip Availability** | Radio | No | `I need to be back by 8pm.`, `I can be back by 10pm.`, `Other` |
+| **Will you need local transportation to off-site fellowship venue(s)?** | Radio | Yes | `Yes`, `No`, `I will arrange my own ride` |
 
 ---
 
@@ -141,3 +152,4 @@ This document represents the definitive **Master Field Dictionary** of the USGA 
 | **Medical Consent and Liability Release Consent** | Radio | Yes | Full legal preamble. "No" triggers auto-rejection. |
 | **General Media Release Consent** | Radio | Yes | Full legal preamble. Supports opt-out choice. |
 | **Signature by Participant/Authorized Signatory** | Short Answer Text | Yes | Electronic signature verification. |
+| **Additional Comments** | Paragraph | No | General open-ended comments/notes. |

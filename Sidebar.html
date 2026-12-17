@@ -166,7 +166,7 @@
     </div>
     <div class="form-group">
       <label>Host Church / Location:</label>
-      <input type="text" id="f_host" value="" placeholder="e.g. True Jesus Church Elizabeth" oninput="updateAirportUI()">
+      <input type="text" id="f_host" value="" placeholder="e.g. True Jesus Church in Elizabeth" oninput="updateAirportUI(); updateTimeZoneUI();">
       <div style="font-size: 10px; color: #666; margin-top: 2px;">A Google Maps link will be automatically generated.</div>
     </div>
     <div class="form-group">
@@ -380,20 +380,75 @@
          return selected.join(', ');
       }
 
-      function escapeHtml(str) {
-        if (str === null || str === undefined) return '';
-        return String(str)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#39;');
+      const CHURCH_TIMEZONE_MAP = {
+        // Eastern Time (America/New_York)
+        'atlanta': 'America/New_York', 'boston': 'America/New_York', 'brooklyn': 'America/New_York',
+        'elizabeth': 'America/New_York', 'flushing': 'America/New_York', 'hillsborough': 'America/New_York',
+        'manhattan': 'America/New_York', 'miami': 'America/New_York', 'orlando': 'America/New_York',
+        'philadelphia': 'America/New_York', 'queens': 'America/New_York', 'raleigh': 'America/New_York',
+        'tampa': 'America/New_York', 'washington': 'America/New_York', 'dc': 'America/New_York',
+        'new jersey': 'America/New_York', 'new york': 'America/New_York', 'pennsylvania': 'America/New_York',
+        'massachusetts': 'America/New_York', 'georgia': 'America/New_York', 'florida': 'America/New_York',
+        'north carolina': 'America/New_York', 'east region': 'America/New_York', 'eastern': 'America/New_York',
+        'ncc': 'America/New_York',
+
+        // Central Time (America/Chicago)
+        'austin': 'America/Chicago', 'chicago': 'America/Chicago', 'dallas': 'America/Chicago',
+        'houston': 'America/Chicago', 'rolling meadows': 'America/Chicago', 'fort worth': 'America/Chicago',
+        'texas': 'America/Chicago', 'illinois': 'America/Chicago', 'midwest': 'America/Chicago', 'central region': 'America/Chicago',
+
+        // Mountain Time (America/Denver / America/Phoenix)
+        'denver': 'America/Denver', 'colorado': 'America/Denver', 'phoenix': 'America/Phoenix', 'arizona': 'America/Phoenix',
+
+        // Pacific Time (America/Los_Angeles)
+        'baldwin park': 'America/Los_Angeles', 'canoga park': 'America/Los_Angeles', 'cerritos': 'America/Los_Angeles',
+        'east bay': 'America/Los_Angeles', 'garden grove': 'America/Los_Angeles', 'glendale': 'America/Los_Angeles',
+        'irvine': 'America/Los_Angeles', 'ontario': 'America/Los_Angeles', 'pacifica': 'America/Los_Angeles',
+        'portland': 'America/Los_Angeles', 'sacramento': 'America/Los_Angeles', 'san diego': 'America/Los_Angeles',
+        'san francisco': 'America/Los_Angeles', 'san jose': 'America/Los_Angeles', 'seattle': 'America/Los_Angeles',
+        'california': 'America/Los_Angeles', 'washington state': 'America/Los_Angeles', 'oregon': 'America/Los_Angeles',
+        'west region': 'America/Los_Angeles', 'pacific': 'America/Los_Angeles',
+        'northwest region': 'America/Los_Angeles', 'nwr': 'America/Los_Angeles',
+        'southwest region': 'America/Los_Angeles', 'swr': 'America/Los_Angeles',
+
+        // Hawaii Time (Pacific/Honolulu)
+        'honolulu': 'Pacific/Honolulu', 'hawaii': 'Pacific/Honolulu'
+      };
+
+      function resolveChurchTimeZoneClient(text) {
+        if (!text) return '';
+        const lower = String(text).toLowerCase();
+        for (const key in CHURCH_TIMEZONE_MAP) {
+          if (lower.includes(key)) {
+            return CHURCH_TIMEZONE_MAP[key];
+          }
+        }
+        return '';
       }
 
-      function sanitizeUrl(url) {
-        if (!url) return '';
-        const clean = String(url).trim();
-        return /^https?:\/\//i.test(clean) ? clean : '#';
+      function updateTimeZoneUI() {
+        const hostVal = document.getElementById('f_host') ? document.getElementById('f_host').value.trim() : '';
+        const regionVal = document.getElementById('f_region') ? document.getElementById('f_region').value.trim() : '';
+        const titleVal = document.getElementById('f_title') ? document.getElementById('f_title').value.trim() : '';
+        const templateVal = document.getElementById('templateSelect') ? document.getElementById('templateSelect').value.trim() : '';
+        let browserTz = 'America/New_York';
+        try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'; } catch (e) {}
+
+        let tz = '';
+        if (hostVal) tz = resolveChurchTimeZoneClient(hostVal);
+        if (!tz && regionVal) tz = resolveChurchTimeZoneClient(regionVal);
+        if (!tz && titleVal) tz = resolveChurchTimeZoneClient(titleVal);
+        if (!tz && templateVal) tz = resolveChurchTimeZoneClient(templateVal);
+        if (!tz) tz = browserTz;
+
+        const isHostMatched = !!(hostVal && resolveChurchTimeZoneClient(hostVal));
+        const labelText = isHostMatched ? `(${tz} - Host Church Time)` : `(${tz})`;
+
+        document.querySelectorAll('.tz-label').forEach(el => {
+          el.textContent = labelText;
+        });
+
+        return tz;
       }
 
       let masterDictionary = [];
@@ -411,8 +466,7 @@
         .withFailureHandler(function(err) {
           const status = document.getElementById('status');
           status.className = 'error';
-          const errMsg = escapeHtml(err && err.message ? err.message : String(err));
-          status.innerHTML = '<strong>Error loading configuration:</strong> ' + errMsg + '<br>Please ensure you have run "Setup Initial Configuration" from the USGA Events menu.';
+          status.innerHTML = '<strong>Error loading configuration:</strong> ' + err.message + '<br>Please ensure you have run "Setup Initial Configuration" from the USGA Events menu.';
           status.style.display = 'block';
           document.getElementById('templateSelect').innerHTML = '<option value="">Error loading templates</option>';
         })
@@ -427,14 +481,9 @@
       // Auto-fill year
       document.getElementById('f_year').value = new Date().getFullYear();
 
-      // Display active timezone next to date pickers
+      // Display active timezone next to date pickers (synchronized to host church)
       try {
-        const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (userTz) {
-          document.querySelectorAll('.tz-label').forEach(el => {
-            el.textContent = `(${userTz})`;
-          });
-        }
+        updateTimeZoneUI();
       } catch (e) {}
 
       // Dynamic Date Defaults & Auto-Time Logic
@@ -527,7 +576,7 @@
         
         const year = document.getElementById('f_year').value;
 
-        const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp'];
+        const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'RETW', 'MMP', 'Regional Youth Fellowship', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp', 'Religious Education Teachers Workshop', 'Youth Visitation', 'Music Ministry Program'];
         if (regionalEvents.some(t => selected.includes(t))) {
            const region = document.getElementById('f_region').value;
            const season = document.getElementById('f_season').value;
@@ -625,10 +674,16 @@
         const regionContainer = document.getElementById('f_region_container');
         const seasonContainer = document.getElementById('f_season_container');
         const classContainer = document.getElementById('f_class_container');
-        const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp'];
+        const regionalEvents = ['SSC', 'YASC', 'CYSC', 'SMC', 'RETW', 'MMP', 'Regional Youth Fellowship', 'Student Spiritual Convocation', 'Young Adult Spiritual Convocation', 'College Youth Spiritual Convocation', 'Sacred Music Camp', 'Religious Education Teachers Workshop', 'Youth Visitation', 'Music Ministry Program'];
         if (regionalEvents.some(t => selected.includes(t))) {
            regionContainer.style.display = 'block';
-           seasonContainer.style.display = 'block';
+           const noSeasonEvents = ['MMP', 'Music Ministry Program'];
+           if (noSeasonEvents.some(t => selected.includes(t))) {
+              seasonContainer.style.display = 'none';
+              document.getElementById('f_season').value = "";
+           } else {
+              seasonContainer.style.display = 'block';
+           }
         } else {
            regionContainer.style.display = 'none';
            seasonContainer.style.display = 'none';
@@ -895,9 +950,7 @@
             const d = new Date(val);
             return !isNaN(d.getTime()) ? d.getTime() : null;
           })(),
-          userTimeZone: (function() {
-            try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch(e) { return ''; }
-          })(),
+          userTimeZone: updateTimeZoneUI(),
           maxAttendees: document.getElementById('f_maxAttendees') ? document.getElementById('f_maxAttendees').value : '',
           orgName: document.getElementById('f_orgname').value,
           contactEmail: document.getElementById('f_contactemail').value
@@ -944,23 +997,20 @@
       function onSuccess(response) {
         const status = document.getElementById('status');
         status.className = 'success';
-        const pubUrl = sanitizeUrl(response.publishedUrl);
-        const editUrl = sanitizeUrl(response.editUrl);
-        const sheetUrl = sanitizeUrl(response.sheetUrl);
-        const ptUrl = sanitizeUrl(response.publicTransportUrl);
-        const folderUrl = sanitizeUrl(response.folderUrl);
-
         let linksHtml = `
           <strong>Success!</strong><br>
-          <a href="${pubUrl}" target="_blank">Responder Link (Live Form)</a><br>
-          <a href="${editUrl}" target="_blank">Edit Form</a><br>
-          <a href="${sheetUrl}" target="_blank">View Response Sheet</a>
+          <a href="${response.publishedUrl}" target="_blank">Responder Link (Live Form)</a><br>
+          <a href="${response.editUrl}" target="_blank">Edit Form</a><br>
+          <a href="${response.sheetUrl}" target="_blank">View Response Sheet</a>
         `;
-        if (ptUrl && ptUrl !== '#') {
-          linksHtml += `<br><a href="${ptUrl}" target="_blank">🚗 View Public Driver Signup Sheet</a>`;
+        if (response.publicTransportUrl) {
+          linksHtml += `<br><a href="${response.publicTransportUrl}" target="_blank">🚗 View Public Driver Signup Sheet</a>`;
         }
-        if (folderUrl && folderUrl !== '#') {
-          linksHtml += `<br><a href="${folderUrl}" target="_blank">📁 View Event Drive Folder</a>`;
+        if (response.folderUrl) {
+          linksHtml += `<br><a href="${response.folderUrl}" target="_blank">📁 View Event Drive Folder</a>`;
+        }
+        if (response.guideUrl) {
+          linksHtml += `<br><a href="${response.guideUrl}" target="_blank">📖 Host Church & Coordinator Guide</a>`;
         }
         status.innerHTML = linksHtml;
         document.getElementById('generateBtn').disabled = false;

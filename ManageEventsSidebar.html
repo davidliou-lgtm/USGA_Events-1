@@ -134,6 +134,18 @@
         <input type="datetime-local" id="endDate">
         <div class="help-text">When the form automatically closes. Leave blank for manual control.</div>
       </div>
+
+      <div class="form-group">
+        <label for="eventStartDate">Event Start Date <span class="tz-label" style="font-size: 11px; font-weight: normal; color: #5f6368;"></span></label>
+        <input type="datetime-local" id="eventStartDate">
+        <div class="help-text">When the convocation begins. Registration closes automatically once the event begins.</div>
+      </div>
+
+      <div class="form-group">
+        <label for="eventEndDate">Event End Date <span class="tz-label" style="font-size: 11px; font-weight: normal; color: #5f6368;"></span></label>
+        <input type="datetime-local" id="eventEndDate">
+        <div class="help-text">When the event concludes. It is archived automatically one day after the end of this day. If blank, 3 days after the start date is assumed.</div>
+      </div>
       
       <div class="form-group">
         <label for="maxAttendees">Max Participants (Waitlist Limit)</label>
@@ -212,8 +224,72 @@
     <script>
       let monitoredEvents = [];
 
+      const CHURCH_TIMEZONE_MAP = {
+        // Eastern Time (America/New_York)
+        'atlanta': 'America/New_York', 'boston': 'America/New_York', 'brooklyn': 'America/New_York',
+        'elizabeth': 'America/New_York', 'flushing': 'America/New_York', 'hillsborough': 'America/New_York',
+        'manhattan': 'America/New_York', 'miami': 'America/New_York', 'orlando': 'America/New_York',
+        'philadelphia': 'America/New_York', 'queens': 'America/New_York', 'raleigh': 'America/New_York',
+        'tampa': 'America/New_York', 'washington': 'America/New_York', 'dc': 'America/New_York',
+        'new jersey': 'America/New_York', 'new york': 'America/New_York', 'pennsylvania': 'America/New_York',
+        'massachusetts': 'America/New_York', 'georgia': 'America/New_York', 'florida': 'America/New_York',
+        'north carolina': 'America/New_York', 'east region': 'America/New_York', 'eastern': 'America/New_York',
+        'ncc': 'America/New_York',
+
+        // Central Time (America/Chicago)
+        'austin': 'America/Chicago', 'chicago': 'America/Chicago', 'dallas': 'America/Chicago',
+        'houston': 'America/Chicago', 'rolling meadows': 'America/Chicago', 'fort worth': 'America/Chicago',
+        'texas': 'America/Chicago', 'illinois': 'America/Chicago', 'midwest': 'America/Chicago', 'central region': 'America/Chicago',
+
+        // Mountain Time (America/Denver / America/Phoenix)
+        'denver': 'America/Denver', 'colorado': 'America/Denver', 'phoenix': 'America/Phoenix', 'arizona': 'America/Phoenix',
+
+        // Pacific Time (America/Los_Angeles)
+        'baldwin park': 'America/Los_Angeles', 'canoga park': 'America/Los_Angeles', 'cerritos': 'America/Los_Angeles',
+        'east bay': 'America/Los_Angeles', 'garden grove': 'America/Los_Angeles', 'glendale': 'America/Los_Angeles',
+        'irvine': 'America/Los_Angeles', 'ontario': 'America/Los_Angeles', 'pacifica': 'America/Los_Angeles',
+        'portland': 'America/Los_Angeles', 'sacramento': 'America/Los_Angeles', 'san diego': 'America/Los_Angeles',
+        'san francisco': 'America/Los_Angeles', 'san jose': 'America/Los_Angeles', 'seattle': 'America/Los_Angeles',
+        'california': 'America/Los_Angeles', 'washington state': 'America/Los_Angeles', 'oregon': 'America/Los_Angeles',
+        'west region': 'America/Los_Angeles', 'pacific': 'America/Los_Angeles',
+        'northwest region': 'America/Los_Angeles', 'nwr': 'America/Los_Angeles',
+        'southwest region': 'America/Los_Angeles', 'swr': 'America/Los_Angeles',
+
+        // Hawaii Time (Pacific/Honolulu)
+        'honolulu': 'Pacific/Honolulu', 'hawaii': 'Pacific/Honolulu'
+      };
+
+      function resolveChurchTimeZoneClient(text) {
+        if (!text) return '';
+        const lower = String(text).toLowerCase();
+        for (const key in CHURCH_TIMEZONE_MAP) {
+          if (lower.includes(key)) {
+            return CHURCH_TIMEZONE_MAP[key];
+          }
+        }
+        return '';
+      }
+
+      function updateEventTimeZoneUI(ev) {
+        let browserTz = 'America/New_York';
+        try { browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York'; } catch (e) {}
+
+        let tz = '';
+        if (ev && ev.title) tz = resolveChurchTimeZoneClient(ev.title);
+        if (!tz && ev && ev.config && ev.config.timeZone) tz = ev.config.timeZone;
+        if (!tz) tz = browserTz;
+
+        const labelText = `(${tz} - Host Church Time)`;
+        document.querySelectorAll('.tz-label').forEach(el => {
+          el.textContent = labelText;
+        });
+
+        if (ev && ev.config) ev.config.timeZone = tz;
+        return tz;
+      }
+
       window.onload = function() {
-        // Display active timezone next to date pickers
+        // Display default timezone
         try {
           const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
           if (userTz) {
@@ -245,6 +321,18 @@
             }
           }
         });
+
+        const evStartInput = document.getElementById('eventStartDate');
+        if (evStartInput) {
+          evStartInput.addEventListener('change', function() {
+            if (this.value) {
+              const parts = this.value.split('T');
+              if (!parts[1] || parts[1] === '00:00') {
+                this.value = parts[0] + 'T00:01';
+              }
+            }
+          });
+        }
       };
 
       function escapeHtml(str) {
@@ -255,10 +343,6 @@
           .replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;')
           .replace(/'/g, '&#39;');
-      }
-
-      function safeHtmlMessage(msg) {
-        return escapeHtml(String(msg || '')).replace(/\n/g, '<br>');
       }
 
       function loadEvents() {
@@ -344,9 +428,16 @@
           .withSuccessHandler(function(details) {
             Object.assign(ev, details);
             if (details.config) ev.config = details.config;
+            updateEventTimeZoneUI(ev);
 
             document.getElementById('startDate').value = formatTimestampToLocal(ev.config.start);
             document.getElementById('endDate').value = formatTimestampToLocal(ev.config.end);
+            if (document.getElementById('eventStartDate')) {
+              document.getElementById('eventStartDate').value = formatTimestampToLocal(ev.config.eventStart);
+            }
+            if (document.getElementById('eventEndDate')) {
+              document.getElementById('eventEndDate').value = formatTimestampToLocal(ev.config.eventEnd);
+            }
             document.getElementById('maxAttendees').value = ev.config.max || '';
             document.getElementById('contactEmail').value = ev.config.contactEmail || '';
 
@@ -570,9 +661,15 @@
         const updatedConfig = {
           start: parseLocalToTimestamp(document.getElementById('startDate').value),
           end: parseLocalToTimestamp(document.getElementById('endDate').value),
+          eventStart: document.getElementById('eventStartDate') ? parseLocalToTimestamp(document.getElementById('eventStartDate').value) : null,
+          eventEnd: document.getElementById('eventEndDate') ? parseLocalToTimestamp(document.getElementById('eventEndDate').value) : null,
           isExactEnd: !!document.getElementById('endDate').value,
           max: document.getElementById('maxAttendees').value ? parseInt(document.getElementById('maxAttendees').value, 10) : null,
-          contactEmail: document.getElementById('contactEmail').value.trim() || 'us.events@tjc.org'
+          contactEmail: document.getElementById('contactEmail').value.trim() || 'us.events@tjc.org',
+          timeZone: (function() {
+            const ev = monitoredEvents.find(e => e.formId === formId);
+            return ev && ev.config && ev.config.timeZone ? ev.config.timeZone : undefined;
+          })()
         };
 
         google.script.run
@@ -589,7 +686,7 @@
           })
           .withFailureHandler(function(err) {
             status.className = 'error';
-            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err));
+            status.innerHTML = '<strong>Error:</strong> ' + err.message;
             btn.disabled = false;
           })
           .updateMonitoredEvent(formId, updatedConfig);
@@ -610,16 +707,16 @@
             btn.disabled = false;
             if (res && res.success) {
               status.className = 'success';
-              status.innerHTML = '<strong>Success!</strong> ' + safeHtmlMessage(res.message);
+              status.innerHTML = '<strong>Success!</strong> ' + res.message.replace(/\n/g, '<br>');
             } else {
               status.className = 'error';
-              status.innerHTML = '<strong>Notice:</strong> ' + safeHtmlMessage(res ? res.message : 'Unable to sync.');
+              status.innerHTML = '<strong>Notice:</strong> ' + (res ? res.message : 'Unable to sync.');
             }
           })
           .withFailureHandler(function(err) {
             btn.disabled = false;
             status.className = 'error';
-            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err));
+            status.innerHTML = '<strong>Error:</strong> ' + err.message;
           })
           .syncLodgingAndRoomsByFormId(formId);
       }
@@ -647,16 +744,16 @@
             btn.disabled = false;
             if (res && res.success) {
               status.className = 'success';
-              status.innerHTML = '<strong>Success!</strong> ' + safeHtmlMessage(res.message);
+              status.innerHTML = '<strong>Success!</strong> ' + res.message.replace(/\n/g, '<br>');
             } else {
               status.className = 'error';
-              status.innerHTML = '<strong>Notice:</strong> ' + safeHtmlMessage(res ? res.message : 'Unable to import rooms.');
+              status.innerHTML = '<strong>Notice:</strong> ' + (res ? res.message : 'Unable to import rooms.');
             }
           })
           .withFailureHandler(function(err) {
             btn.disabled = false;
             status.className = 'error';
-            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err));
+            status.innerHTML = '<strong>Error:</strong> ' + err.message;
           })
           .importHostChurchRoomsForEvent(formId, sourceUrl);
       }
@@ -675,12 +772,12 @@
           .withSuccessHandler(function(res) {
             btn.disabled = false;
             status.className = 'success';
-            status.innerHTML = '<strong>Success!</strong> ' + safeHtmlMessage(res ? res.message : 'Summary Dashboard rebuilt successfully.');
+            status.innerHTML = '<strong>Success!</strong> ' + (res ? res.message : 'Summary Dashboard rebuilt successfully.');
           })
           .withFailureHandler(function(err) {
             btn.disabled = false;
             status.className = 'error';
-            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err));
+            status.innerHTML = '<strong>Error:</strong> ' + err.message;
           })
           .rebuildSummaryDashboardByFormId(formId);
       }
@@ -700,16 +797,16 @@
             btn.disabled = false;
             if (res && res.success) {
               status.className = 'success';
-              status.innerHTML = '<strong>Success!</strong> ' + safeHtmlMessage(res.message);
+              status.innerHTML = '<strong>Success!</strong> ' + res.message.replace(/\n/g, '<br>');
             } else {
               status.className = 'error';
-              status.innerHTML = '<strong>Notice:</strong> ' + safeHtmlMessage(res ? res.message : 'Unable to sync.');
+              status.innerHTML = '<strong>Notice:</strong> ' + (res ? res.message : 'Unable to sync.');
             }
           })
           .withFailureHandler(function(err) {
             btn.disabled = false;
             status.className = 'error';
-            status.innerHTML = '<strong>Error:</strong> ' + escapeHtml(err && err.message ? err.message : String(err));
+            status.innerHTML = '<strong>Error:</strong> ' + err.message;
           })
           .syncTransportationByFormId(formId);
       }
@@ -729,7 +826,7 @@
             btn.disabled = false;
             if (res && res.success) {
               status.className = 'success';
-              status.innerHTML = '<strong>Success!</strong> ' + safeHtmlMessage(res.message);
+              status.innerHTML = '<strong>Success!</strong> ' + res.message.replace(/\n/g, '<br>');
               if (res.sheetUrl) {
                 const linkCont = document.getElementById('publicTransportLinkContainer');
                 const link = document.getElementById('publicTransportLink');
@@ -738,7 +835,7 @@
               }
             } else {
               status.className = 'error';
-              status.innerHTML = '<strong>Error:</strong> ' + safeHtmlMessage(res ? res.message : 'Failed to create sheet.');
+              status.innerHTML = '<strong>Error:</strong> ' + (res ? res.message : 'Failed to create sheet.');
             }
           })
           .withFailureHandler(function(err) {

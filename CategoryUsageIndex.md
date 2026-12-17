@@ -1,7 +1,7 @@
 # Category Usage Index
 
 ## Overview
-This index categorizes all 77 unique fields defined in the Master Field Dictionary of the USGA Event Registration Form Generator. It documents each category's functional role, the fields it encompasses, and which event templates utilize those categories.
+This index categorizes all 101 unique active fields defined in the Master Field Dictionary (`setupFieldDictionary` in `Code.gs`) of the USGA Event Registration Form Generator. It documents each category's functional role, the fields it encompasses, and which event templates utilize those categories.
 
 ---
 
@@ -9,17 +9,17 @@ This index categorizes all 77 unique fields defined in the Master Field Dictiona
 
 | # | Category Name | Field Count | Primary Purpose | Key Workflows / Special Behaviors |
 |---|---|:---:|---|---|
-| 1 | **Personal & Contact Info** | 23 | Participant identity, church affiliation, contact info, minor safeguards | Auto-injects minor email/parent info on minor events; integer validation on Age (1-99) |
-| 2 | **Event-Specific Participation** | 29 | Event attendance format, volunteer roles, workshop electives, ministry experience | Dynamic class filtering (SSC); conditional role questions |
+| 1 | **Personal & Contact Info** | 23 | Participant identity, church affiliation, contact info, minor safeguards | Auto-injects minor email/parent info on minor events; integer validation on Age (1-99); Youth Fellowship `Age Group` tracking |
+| 2 | **Event-Specific Participation** | 33 | Event attendance format, volunteer roles, workshop electives, ministry experience | Dynamic class filtering (SSC); dynamic date/meal scoping; conditional role & childcare branching |
 | 3 | **Arrival Arrangements** | 3 | Arrival travel mode, arrival date, arrival time | Multiple choice routing to Flight, Train/Bus, or Non-travel sections |
 | 4 | **Arrival Flight Details** | 5 | Inbound flight airline, flight number, arrival airport | Automatically populated on `Pickup` sheet; aggregated on `Airport Summary` |
 | 5 | **Departure Arrangements** | 3 | Departure travel mode, departure date, departure time | Multiple choice routing to Flight, Train/Bus, or Non-travel sections |
 | 6 | **Departure Flight Details** | 5 | Outbound flight airline, flight number, departure airport | Automatically populated on `Drop-Off` sheet; aggregated on `Airport Summary` |
 | 7 | **Arrival Train/Bus Details** | 3 | Arrival train/bus station, carrier, train/bus number | Automatically populated on `Pickup` sheet with dynamic column indexing |
 | 8 | **Departure Train/Bus Details** | 3 | Departure train/bus station, carrier, train/bus number | Automatically populated on `Drop-Off` sheet with dynamic column indexing |
-| 9 | **Other Travel Logistics** | 2 | Custom transportation notes, self-arranged rides | Captured on Form Responses 1 |
-| 10 | **Lodging & Accommodation** | 10 | Church lodging, pre/post event stay, sleep preferences, dietary restrictions | Populates `Logistics` sheet and `Summary Dashboard` |
-| 11 | **Releases & Feedback** | 3 | Medical release, general media consent, electronic signature | Strict legal waivers; "No" on Medical Consent routes to automatic rejection |
+| 9 | **Other Travel Logistics** | 8 | Carpool ride needs, driver availability, departure/return timing, local shuttle, notes | Genericized ride-matching & local off-site shuttle captured on Form Responses 1 |
+| 10 | **Lodging & Accommodation** | 11 | Church lodging, pre/post event stay, sleep preferences, dietary restrictions | Populates `Logistics`, `Lodging`, `Daily Lodging Schedule`, and `Summary Dashboard` |
+| 11 | **Releases & Feedback** | 4 | Medical release, general media consent, electronic signature, registrant comments | Strict legal waivers; "No" on Medical Consent routes to automatic rejection |
 
 ---
 
@@ -34,9 +34,9 @@ Contains core identity and demographic questions. Required across virtually all 
   * `Email` *(Short Answer Text, Required)*
   * `Phone` *(Short Answer Text, Required)*
   * `Gender` *(Radio: Male, Female; Required)*
-  * `Birth year` *(Short Answer Text, Required)*
-  * `Age` *(Short Answer Text, Required - enforced 1-99 integer validation)*
+  * `Age` *(Short Answer Text, Required for all minor events - enforced 1-99 integer validation; replaces deprecated Birth year)*
   * `My current age group` *(Radio: 12-14, 15-18, 19-25, 26-35, 36-50, 51+; Required)*
+  * `Age Group` *(Radio: J2, College, Post-College and Above, Other; Required)*
   * `Local Church` *(Short Answer Text, Required)*
   * `Primary Language` *(Radio: 23 Languages; Required)*
   * `Secondary Language` *(Dropdown: 23 Languages + None; Optional)*
@@ -58,7 +58,8 @@ Captures attendance commitments, spiritual roles, class preferences, and choir/i
   * `Dress Code Agreement` *(Radio: Yes, I agree; Required)*
   * `I will attend...` *(Dropdown: In Person, Online, Attendance tentatively unsure; Required)*
   * `Attendance commitment` *(Radio: Full time, Part time; Required)*
-  * `Dates I will attend` *(Checkboxes: Sunday–Saturday; Required)*
+  * `Dates I will attend` *(Checkboxes: Sunday–Saturday; dynamically scoped to midnight-normalized event dates when provided; Required)*
+  * `Meals Needed` *(Checkboxes: Friday Dinner–Sunday Lunch + I do not need any meals; dynamically scoped to event dates/times when provided; Required)*
   * `Are you in: College/Working` *(Checkboxes: College, Working, Other; Required)*
   * `What year are you in college?` *(Dropdown: Freshman–Senior, Grad, Other; Required)*
   * `What is your current work status?` *(Checkboxes: Full-time, Part-time, etc.; Required)*
@@ -84,6 +85,9 @@ Captures attendance commitments, spiritual roles, class preferences, and choir/i
   * `I'm a (Delegate/Observer)` *(Dropdown: Delegate, Observer; Required)*
   * `Completed ___ years of NATS` *(Dropdown: 0, 1, 2, 3, 4+; Required)*
   * `Class A/B preference` *(Radio: Class A, Class B; Required)*
+  * `Which class(es) do you currently teach?` *(Checkboxes: Kindergarten, E1, E2, J1, J2, Senior; Required)*
+  * `Do you need childcare?` *(Radio: Yes, No; Required - dynamic branching to Childcare Information)*
+  * `Please list the ages of your child(ren)` *(Short Answer Text; Optional)*
 
 ### 3 & 4. Arrival Travel & Flight Details
 Routes participants based on travel method and tracks inbound flights.
@@ -123,10 +127,17 @@ Tracks passenger train and intercity bus routes (Amtrak, Greyhound, regional tra
 * **Fields:**
   * `My train/bus information` *(Paragraph; Optional)*
   * `I will arrange my own ride (additional notes)` *(Paragraph; Optional)*
+  * `Will you need a ride to the event?` *(Radio: Yes, I will arrange my own transportation; Required)*
+  * `Will you need a ride back from the event?` *(Radio: Yes, I will arrange my own transportation; Required)*
+  * `When is the EARLIEST you can depart for the event?` *(Radio: 11am–4pm + Other; Optional)*
+  * `Are you able and willing to help as a driver?` *(Radio: Yes >=25, Yes <25, No; Optional)*
+  * `Return Trip Availability` *(Radio: 8pm, 10pm, Other; Optional)*
+  * `Will you need local transportation to off-site fellowship venue(s)?` *(Radio: Yes, No, I will arrange my own ride; Required)*
 
 ### 10. Lodging & Accommodation
 Captures lodging requirements, sleeping habits, and medical/dietary restrictions.
 * **Fields:**
+  * `Lodging Arrangement 住宿安排` *(Radio: Lodging at host church / Self-arranged; Required)*
   * `I will be staying at the hosting church.` *(Radio: Yes, No; Required)*
   * `Specify exact dates of arrival/departure for lodging` *(Paragraph; Optional)*
   * `I need lodging before the event` *(Radio: Yes, No; Required)*
@@ -144,6 +155,7 @@ Legal waivers and electronic authorizations. Locked to prevent unchecking.
   * `Medical Consent and Liability Release Consent` *(Radio: Yes, No; Required)*
   * `General Media Release Consent` *(Radio: Yes, No; Required)*
   * `Signature by Participant/Authorized Signatory` *(Short Answer Text; Required)*
+  * `Additional Comments` *(Paragraph; Optional)*
 
 ---
 
@@ -159,7 +171,7 @@ Legal waivers and electronic authorizations. Locked to prevent unchecking.
 | **National Evangelical Workers' Workshop (NEWW)**| ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **National Marriage Coordinators' Workshop (NMCW)**| ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Sacred Music Camp (SMC)** | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| **Southwest Region Music Ministry Program (MMP)**| ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| **Music Ministry Program (MMP)**| ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | **Ministry Volunteer Program (MVP) Workshop** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Pioneer Volunteer Ministry Program (PMVP)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **National Youth Servitude Training (NYST)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -168,3 +180,6 @@ Legal waivers and electronic authorizations. Locked to prevent unchecking.
 | **National Church Conference (NCC)** | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Online National Sacred Music Workshop** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | **Online National Adult Theological Seminar (OATS)**| ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **Religious Education Teachers Workshop (RETW)** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Youth Visitation** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| **Regional Youth Fellowship** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
